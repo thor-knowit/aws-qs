@@ -244,76 +244,32 @@ export function ColorField({
         : null
 
   return (
-    <div className="space-y-1.5">
-      {/* Swatch · text input · inline format label */}
+    <fieldset>
+      <legend className="field-label">Folder color</legend>
       <div className="flex items-center gap-2">
-        {/* Native color picker behind styled swatch */}
-        <label className="relative h-8 w-8 shrink-0 cursor-pointer overflow-hidden rounded border border-zinc-700 transition hover:border-zinc-500">
-          {/* Checkerboard for alpha-color visibility */}
-          <span
-            className="absolute inset-0"
-            style={{
-              background:
-                'repeating-conic-gradient(#27272a 0% 25%, transparent 0% 50%) 0 0 / 6px 6px',
-            }}
-          />
-          <input
-            type="color"
-            value={pickerHex}
-            onChange={(e) => handlePickerChange(e.target.value)}
-            className="absolute inset-0 h-full w-full cursor-pointer border-0 p-0 opacity-0"
-            tabIndex={-1}
-          />
-          <span
-            className="absolute inset-0"
-            style={{ backgroundColor: effectiveValue }}
-          />
+        <label className="swatch">
+          <span style={{ backgroundColor: effectiveValue }} />
+          <input type="color" aria-label="Pick folder color" value={pickerHex}
+            onChange={(e) => handlePickerChange(e.target.value)} />
         </label>
-
-        {/* Text input with cycling format badge */}
-        <div className="relative flex-1">
-          <input
-            type="text"
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-            placeholder={placeholder}
-            className="w-full rounded border border-zinc-700 bg-zinc-900 py-1.5 pl-2.5 pr-12 text-[13px] text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-zinc-500"
-          />
-          <button
-            type="button"
-            onClick={cycleMode}
-            title="Cycle format: hex → hsl → hsla"
-            className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded px-1 py-0.5 font-mono text-[10px] text-zinc-600 transition hover:bg-zinc-800 hover:text-zinc-400"
-          >
-            {mode}
-          </button>
-        </div>
+        <input type="text" aria-label="Folder color value" className="field" placeholder={placeholder}
+          value={value} onChange={(e) => onChange(e.target.value)} />
+        <button type="button" className="action uppercase" onClick={cycleMode}
+          title="Cycle format: hex → hsl → hsla">{mode}</button>
       </div>
-
-      {/* HSL(A) channel controls */}
       {channels && (
-        <div className="flex items-center gap-2 pl-10">
+        <div className="flex flex-wrap gap-3 mt-2">
           {channels.map(({ key, max, step, suffix }) => (
-            <div key={key} className="flex items-center gap-0.5">
-              <span className="text-[10px] text-zinc-600">
-                {key}
-              </span>
-              <input
-                type="number"
-                min={0}
-                max={max}
-                step={step}
-                value={hslDraft[key]}
-                onChange={(e) => handleHslChange(key, e.target.value)}
-                className="w-12 rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[11px] text-zinc-300 outline-none focus:border-zinc-500"
-              />
-              {suffix && (
-                <span className="text-[10px] text-zinc-600">{suffix}</span>
-              )}
-            </div>
+            <label key={key} className="flex items-center gap-1 text-xs uppercase">
+              {key}
+              <input type="number" min={0} max={max} step={step} value={hslDraft[key]}
+                aria-label={{ h: 'Hue', s: 'Saturation', l: 'Lightness', a: 'Alpha' }[key]}
+                onChange={(e) => handleHslChange(key, e.target.value)} className="field max-w-20" />
+              {suffix}
+            </label>
           ))}
         </div>
       )}
-    </div>
+    </fieldset>
   )
 }

@@ -40,6 +40,11 @@ export function getFolderPath(state: AppStorageState, parentId: FolderId | null)
   return path
 }
 
+/** "Acme Corp / Production", or "Root" for top-level nodes. */
+export function getFolderPathLabel(state: AppStorageState, parentId: FolderId | null): string {
+  return getFolderPath(state, parentId).join(' / ') || 'Root'
+}
+
 export function getNodeChildren(state: AppStorageState, folderId: FolderId | null): NodeId[] {
   return folderId ? (state.catalog.childrenByFolderId[folderId] ?? []) : state.catalog.rootChildIds
 }
