@@ -108,7 +108,14 @@ function subscribeToStorageChanges() {
   storageSubscription = () => onChanged.removeListener(listener)
 }
 
-async function launch(url: string, automation: { sourceAccount?: string; sourceRoleName?: string } | undefined) {
+interface LaunchAutomation {
+  sourceAccount?: string
+  sourceRoleName?: string
+  /** Shown on the AWS page while the switch runs. */
+  target: { name: string; roleName: string; account: string }
+}
+
+async function launch(url: string, automation: LaunchAutomation | undefined) {
   if (globalThis.chrome?.runtime?.sendMessage) {
     try {
       const response: { ok?: boolean } | undefined = await globalThis.chrome.runtime.sendMessage({
@@ -192,7 +199,15 @@ export const appActions = {
     if (!target) return
 
     const automation = next.preferences.switchRole.autoSubmit && !options?.manual
-      ? { sourceAccount: target.sourceAccount, sourceRoleName: target.sourceIdentity }
+      ? {
+          sourceAccount: target.sourceAccount,
+          sourceRoleName: target.sourceIdentity,
+          target: {
+            name: target.displayName,
+            roleName: target.roleName,
+            account: [target.accountAlias, target.accountId].filter(Boolean).join(' · '),
+          },
+        }
       : undefined
     await launch(buildAwsSwitchUrl(target), automation)
   },

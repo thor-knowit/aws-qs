@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { OVERLAY_ID, showSwitchingOverlay } from '@/background/switchingOverlay'
 import { runSwitchRoleAutomation } from '@/background/switchRoleAutomation'
 
 function sessionRow(id: string, account: string, identity: string) {
@@ -16,7 +17,7 @@ function renderPage(sessions: string) {
 async function run(automation: Parameters<typeof runSwitchRoleAutomation>[0]) {
   const done = runSwitchRoleAutomation(automation)
   await vi.advanceTimersByTimeAsync(9_000)
-  await done
+  return done
 }
 
 describe('runSwitchRoleAutomation', () => {
@@ -31,6 +32,7 @@ describe('runSwitchRoleAutomation', () => {
     vi.useRealTimers()
     vi.restoreAllMocks()
     document.body.innerHTML = ''
+    document.getElementById(OVERLAY_ID)?.remove()
   })
 
   it('keeps polling until a late Switch Role button appears when no source is configured', async () => {
@@ -54,7 +56,7 @@ describe('runSwitchRoleAutomation', () => {
         sessionRow('b', '2222-2222-2222', 'Admin/alice@example.com'),
     )
 
-    await run({ sourceAccount: '222222222222' })
+    expect(await run({ sourceAccount: '222222222222' })).toBe('switched')
 
     expect((document.getElementById('a') as HTMLInputElement).checked).toBe(false)
     expect((document.getElementById('b') as HTMLInputElement).checked).toBe(true)
@@ -77,9 +79,18 @@ describe('runSwitchRoleAutomation', () => {
         sessionRow('b', '2222-2222-2222', 'ReadOnly/alice@example.com'),
     )
 
-    await run({ sourceAccount: '222222222222' })
+    expect(await run({ sourceAccount: '222222222222' })).toBe('needs-you')
 
     expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('hands the page back through the overlay when it cannot finish', async () => {
+    renderPage(sessionRow('a', '2222-2222-2222', 'Admin') + sessionRow('b', '2222-2222-2222', 'Admin'))
+    showSwitchingOverlay({ name: 'Admin', roleName: 'AdministratorAccess', account: 'acme-prod' })
+
+    await run({ sourceAccount: '222222222222' })
+
+    expect(document.getElementById(OVERLAY_ID)).toHaveAttribute('data-state', 'attention')
   })
 
   it('uses the role name to tell sessions in the same account apart', async () => {
