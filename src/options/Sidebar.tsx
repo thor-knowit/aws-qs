@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getFolderPathLabel, getNodeChildren, searchCatalog } from '@/domain/catalog'
-import { useAppStore } from '@/popup/store'
+import { useAtomValue } from '@effect/atom-react'
+import { appStateAtom } from '@/popup/store'
 import { ActionButton, FolderIcon, Icon } from '@/shared/components'
 import type { NodeId, NodeType } from '@/shared/types'
 import { cn } from '@/shared/utils'
@@ -12,7 +13,7 @@ interface Selection {
 
 /** In filtered results, `path` is the parent folder path (the item's own name is shown above it). */
 function TreeItem({ id, selectedId, onSelect, path }: Selection & { id: NodeId; path?: string }) {
-  const { catalog } = useAppStore((s) => s.state)
+  const { catalog } = useAtomValue(appStateAtom)
   const [expanded, setExpanded] = useState(true)
   const folder = catalog.foldersById[id]
   const target = catalog.targetsById[id]
@@ -55,7 +56,7 @@ function TreeItem({ id, selectedId, onSelect, path }: Selection & { id: NodeId; 
 }
 
 export default function Sidebar({ onNew, ...selection }: Selection & { onNew: (kind: NodeType) => void }) {
-  const state = useAppStore((s) => s.state)
+  const state = useAtomValue(appStateAtom)
   const [query, setQuery] = useState('')
   const root = getNodeChildren(state, null)
   const count = Object.keys(state.catalog.targetsById).length

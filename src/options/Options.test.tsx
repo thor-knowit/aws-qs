@@ -1,13 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import Options from '@/options/Options'
-import { useAppStore } from '@/popup/store'
+import { appRegistry, appStateAtom, resetAppStore } from '@/popup/store'
 
 describe('Options editors', () => {
   afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()
-    useAppStore.setState(useAppStore.getInitialState())
+    resetAppStore()
     globalThis.history.replaceState(null, '', '/')
   })
 
@@ -190,7 +190,7 @@ describe('Options editors', () => {
     fireEvent.change(screen.getByLabelText('Parent folder'), { target: { value: 'folder-acme-stage' } })
     fireEvent.click(save)
     expect(await screen.findByText('Changes saved.')).toBeInTheDocument()
-    expect(useAppStore.getState().state.catalog.targetsById['target-acme-admin'].parentId).toBe('folder-acme-stage')
+    expect(appRegistry.get(appStateAtom).catalog.targetsById['target-acme-admin'].parentId).toBe('folder-acme-stage')
   })
 
   it('separates collapse from edit and excludes descendants from folder moves', async () => {

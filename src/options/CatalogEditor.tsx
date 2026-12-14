@@ -2,7 +2,8 @@ import { useRef, useState, type ReactNode } from 'react'
 import { getFolderPathLabel, getNodeChildren } from '@/domain/catalog'
 import { isSelfOrDescendant } from '@/domain/integrity'
 import { folderDraftSchema, targetDraftSchema } from '@/domain/schema'
-import { useAppStore } from '@/popup/store'
+import { useAtomValue } from '@effect/atom-react'
+import { appActions, appStateAtom } from '@/popup/store'
 import { ColorField } from '@/shared/ColorField'
 import { ActionButton, FolderIcon, Icon, TextField } from '@/shared/components'
 import { EMPTY_FOLDER_DRAFT, EMPTY_TARGET_DRAFT } from '@/shared/constants'
@@ -24,7 +25,7 @@ function ParentFolder({ value, onChange, exclude }: {
   onChange: (value: string | null) => void
   exclude?: string
 }) {
-  const state = useAppStore((s) => s.state)
+  const state = useAtomValue(appStateAtom)
   const folders = Object.values(state.catalog.foldersById)
     .filter(({ id }) => !exclude || !isSelfOrDescendant(state.catalog, exclude, id))
     .map(({ id }) => ({ id, path: getFolderPathLabel(state, id) }))
@@ -42,9 +43,8 @@ function ParentFolder({ value, onChange, exclude }: {
 }
 
 function DangerZone({ node, onSelect, status }: { node: CatalogNode; onSelect: OnSelect; status: StatusLine }) {
-  const state = useAppStore((s) => s.state)
-  const deleteFolder = useAppStore((s) => s.deleteFolder)
-  const deleteTarget = useAppStore((s) => s.deleteTarget)
+  const state = useAtomValue(appStateAtom)
+  const { deleteFolder, deleteTarget } = appActions
   const dialog = useRef<HTMLDialogElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
   const name = node.type === 'folder' ? node.name : node.displayName
@@ -88,9 +88,8 @@ function DangerZone({ node, onSelect, status }: { node: CatalogNode; onSelect: O
 }
 
 function TargetActions({ target }: { target: TargetNode }) {
-  const state = useAppStore((s) => s.state)
-  const toggleFavorite = useAppStore((s) => s.toggleFavorite)
-  const activateTarget = useAppStore((s) => s.activateTarget)
+  const state = useAtomValue(appStateAtom)
+  const { toggleFavorite, activateTarget } = appActions
   const pinned = state.usage.favoriteTargetIds.includes(target.id)
   return (
     <div className="flex gap-2">
@@ -106,8 +105,8 @@ function TargetActions({ target }: { target: TargetNode }) {
 }
 
 function OrderControls({ node }: { node: CatalogNode }) {
-  const state = useAppStore((s) => s.state)
-  const reorderSibling = useAppStore((s) => s.reorderSibling)
+  const state = useAtomValue(appStateAtom)
+  const { reorderSibling } = appActions
   const siblings = getNodeChildren(state, node.parentId)
   const index = siblings.indexOf(node.id)
   return (
@@ -129,7 +128,7 @@ function Editor({ kind, node, onSelect, onSave, status, children }: {
   status: StatusLine
   children: ReactNode
 }) {
-  const state = useAppStore((s) => s.state)
+  const state = useAtomValue(appStateAtom)
   const parent = node?.parentId ? state.catalog.foldersById[node.parentId] : null
   return (
     <>
@@ -174,8 +173,7 @@ interface EditorProps {
 }
 
 export function FolderEditor({ folder, onSelect, status }: EditorProps & { folder?: FolderNode }) {
-  const updateFolder = useAppStore((s) => s.updateFolder)
-  const createFolder = useAppStore((s) => s.createFolder)
+  const { updateFolder, createFolder } = appActions
   const [draft, setDraft] = useState<FolderDraft>(folder ?? EMPTY_FOLDER_DRAFT)
   const [error, setError] = useState<string>()
 
@@ -209,8 +207,7 @@ export function FolderEditor({ folder, onSelect, status }: EditorProps & { folde
 }
 
 export function TargetEditor({ target, onSelect, status }: EditorProps & { target?: TargetNode }) {
-  const updateTarget = useAppStore((s) => s.updateTarget)
-  const createTarget = useAppStore((s) => s.createTarget)
+  const { updateTarget, createTarget } = appActions
   const [draft, setDraft] = useState<TargetDraft>(target ?? EMPTY_TARGET_DRAFT)
   const [errors, setErrors] = useState<Record<string, string>>({})
 

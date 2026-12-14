@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '@/App'
-import { useAppStore } from '@/popup/store'
+import { appActions, appRegistry, appStateAtom, resetAppStore } from '@/popup/store'
 
 /** The row Enter would launch from the search field. */
 const active = () => document.querySelector('[data-active] .row-main') as HTMLElement
@@ -12,7 +12,7 @@ describe('App (popup)', () => {
   afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()
-    useAppStore.setState(useAppStore.getInitialState())
+    resetAppStore()
   })
 
   it('renders the extension shell', async () => {
@@ -89,9 +89,9 @@ describe('App (popup)', () => {
     render(<App />)
     const input = await screen.findByRole('textbox', { name: 'Search catalog' })
     fireEvent.change(input, { target: { value: 'a' } })
-    const earlier = useAppStore.getState().state
+    const earlier = appRegistry.get(appStateAtom)
     fireEvent.change(input, { target: { value: 'acme-stage' } })
-    act(() => { useAppStore.setState({ state: earlier }) })
+    act(() => { appRegistry.set(appStateAtom, earlier) })
     expect(input).toHaveValue('acme-stage')
     expect(active()).toHaveTextContent('PowerUserAccess')
   })
@@ -123,7 +123,7 @@ describe('App (popup)', () => {
   it('does not present an empty folder as expandable', async () => {
     render(<App />)
     await screen.findByRole('textbox', { name: 'Search catalog' })
-    act(() => { useAppStore.getState().createFolder({ name: 'Empty', parentId: null }) })
+    act(() => { appActions.createFolder({ name: 'Empty', parentId: null }) })
     expect(screen.queryByRole('button', { name: /^Empty/ })).not.toBeInTheDocument()
     expect(screen.getByText('Empty')).toBeVisible()
   })

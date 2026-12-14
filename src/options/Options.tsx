@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { APP_NAME } from '@/shared/constants'
-import { useAppStore } from '@/popup/store'
+import { useAtomValue } from '@effect/atom-react'
+import { appActions, appStateAtom, backupAtom, hydratedAtom, persistErrorAtom } from '@/popup/store'
+import { AppRegistryProvider } from '@/popup/AppRegistryProvider'
 import { ActionButton, Icon } from '@/shared/components'
 import type { NodeId } from '@/shared/types'
 import Sidebar from './Sidebar'
 import { FolderEditor, TargetEditor, type StatusLine } from './CatalogEditor'
 
 function ImportExportPanel({ initialBuffer = '' }: { initialBuffer?: string }) {
-  const exportState = useAppStore((s) => s.exportState)
-  const importState = useAppStore((s) => s.importState)
+  const { exportState, importState } = appActions
   const [buffer, setBuffer] = useState(initialBuffer)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
@@ -54,8 +55,8 @@ function ImportExportPanel({ initialBuffer = '' }: { initialBuffer?: string }) {
 }
 
 function SwitchRolePreferencesPanel({ status }: { status: StatusLine }) {
-  const state = useAppStore((s) => s.state)
-  const updateSwitchRolePreferences = useAppStore((s) => s.updateSwitchRolePreferences)
+  const state = useAtomValue(appStateAtom)
+  const { updateSwitchRolePreferences } = appActions
   const [autoSubmit, setAutoSubmit] = useState(state.preferences.switchRole.autoSubmit)
   return (
     <section className="panel">
@@ -81,10 +82,9 @@ function SwitchRolePreferencesPanel({ status }: { status: StatusLine }) {
 }
 
 function StorageAlerts({ onRecover }: { onRecover: (raw: string) => void }) {
-  const backup = useAppStore((s) => s.backup)
-  const persistError = useAppStore((s) => s.persistError)
-  const discardBackup = useAppStore((s) => s.discardBackup)
-  const dismissPersistError = useAppStore((s) => s.dismissPersistError)
+  const backup = useAtomValue(backupAtom)
+  const persistError = useAtomValue(persistErrorAtom)
+  const { discardBackup, dismissPersistError } = appActions
   return (
     <>
       {backup && (
@@ -116,13 +116,13 @@ function hashId() {
 }
 
 function Workspace() {
-  const { catalog, ui } = useAppStore((s) => s.state)
+  const { catalog, ui } = useAtomValue(appStateAtom)
   const [view, setView] = useState<View>(() => ({ kind: 'edit', id: hashId() ?? ui.selectedTargetId }))
   const id = view.kind === 'edit' ? view.id : null
   const folder = id ? catalog.foldersById[id] : undefined
   const target = id ? catalog.targetsById[id] : undefined
-  const persistError = useAppStore((s) => s.persistError)
-  const whenSaved = useAppStore((s) => s.whenSaved)
+  const persistError = useAtomValue(persistErrorAtom)
+  const { whenSaved } = appActions
   const [message, setMessage] = useState<string | null>(null)
   const [focusRequest, setFocusRequest] = useState(0)
   const main = useRef<HTMLElement>(null)
@@ -223,9 +223,12 @@ function Workspace() {
   )
 }
 
-export default function Options() {
-  const initialize = useAppStore((s) => s.initialize)
-  const hydrated = useAppStore((s) => s.hydrated)
-  useEffect(() => { void initialize() }, [initialize])
+function SettingsPage() {
+  const hydrated = useAtomValue(hydratedAtom)
+  useEffect(() => { void appActions.initialize() }, [])
   return hydrated ? <Workspace /> : <p className="muted p-6">Loading…</p>
+}
+
+export default function Options() {
+  return <AppRegistryProvider><SettingsPage /></AppRegistryProvider>
 }
