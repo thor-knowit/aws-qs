@@ -9,7 +9,7 @@ import type {
   TargetId,
 } from '@/shared/types'
 import { createId, unique } from '@/shared/utils'
-import { appStorageSchema, folderDraftSchema, switchRolePreferencesDraftSchema, targetDraftSchema } from '@/domain/schema'
+import { decodeAppState, decodeFolderDraft, decodeSwitchRolePreferencesDraft, decodeTargetDraft } from '@/domain/schema'
 import { findCatalogIntegrityIssue, isSelfOrDescendant } from '@/domain/integrity'
 
 function removeNodeFromList(ids: NodeId[], nodeId: NodeId): NodeId[] {
@@ -150,7 +150,7 @@ export function updateSwitchRolePreferences(
   state: AppStorageState,
   draft: SwitchRolePreferencesDraft,
 ): AppStorageState {
-  const parsed = switchRolePreferencesDraftSchema.parse(draft)
+  const parsed = decodeSwitchRolePreferencesDraft(draft)
 
   return {
     ...state,
@@ -168,7 +168,7 @@ export function createFolder(
   draft: FolderDraft,
   folderId: FolderId = createId('folder'),
 ): AppStorageState {
-  const parsed = folderDraftSchema.parse(draft)
+  const parsed = decodeFolderDraft(draft)
   assertParentExists(state, parsed.parentId)
 
   const nextState = {
@@ -211,7 +211,7 @@ export function updateFolder(state: AppStorageState, folderId: FolderId, draft: 
   const current = state.catalog.foldersById[folderId]
   if (!current) return state
 
-  const parsed = folderDraftSchema.parse(draft)
+  const parsed = decodeFolderDraft(draft)
   assertParentExists(state, parsed.parentId)
 
   if (isSelfOrDescendant(state.catalog, folderId, parsed.parentId)) {
@@ -250,7 +250,7 @@ export function createTarget(
   draft: TargetDraft,
   targetId: TargetId = createId('target'),
 ): AppStorageState {
-  const parsed = targetDraftSchema.parse(draft)
+  const parsed = decodeTargetDraft(draft)
   assertParentExists(state, parsed.parentId)
 
   const nextState = {
@@ -294,7 +294,7 @@ export function updateTarget(state: AppStorageState, targetId: TargetId, draft: 
   const current = state.catalog.targetsById[targetId]
   if (!current) return state
 
-  const parsed = targetDraftSchema.parse(draft)
+  const parsed = decodeTargetDraft(draft)
   assertParentExists(state, parsed.parentId)
 
   let nextState: AppStorageState = {
@@ -526,7 +526,7 @@ export function importCatalogState(state: AppStorageState, raw: string): AppStor
   }
 
   const payload = parsed as Partial<AppStorageState>
-  const validated = appStorageSchema.parse({
+  const validated = decodeAppState({
     schemaVersion: payload.schemaVersion ?? state.schemaVersion,
     catalog: payload.catalog,
     usage: payload.usage ?? state.usage,

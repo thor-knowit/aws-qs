@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import { Effect, Schema } from 'effect'
 import { DESTINATION_PATH_PATTERN, STORAGE_VERSION } from '@/shared/constants'
 import { findFolderCycle } from '@/domain/integrity'
 import type {
@@ -6,103 +6,110 @@ import type {
   CatalogState,
   FolderDraft,
   FolderNode,
-  PreferencesState,
   SwitchRolePreferencesDraft,
   TargetDraft,
   TargetNode,
 } from '@/shared/types'
 
-const folderSchema = z.object({
-  id: z.string(),
-  type: z.literal('folder'),
-  name: z.string().min(1),
-  parentId: z.string().nullable(),
-  color: z.string().optional(),
+const ACCOUNT_ID_PATTERN = /^(\d{12}|[a-z0-9][a-z0-9-]{1,61}[a-z0-9])$/
+
+const required = Schema.isNonEmpty({ message: 'Required' })
+const NonEmpty = Schema.String.check(required)
+/** Drafts are trimmed before they are checked and stored. */
+const TrimmedNonEmpty = Schema.Trim.check(required)
+const AccountId = Schema.String.check(Schema.isPattern(ACCOUNT_ID_PATTERN, { message: '12-digit ID or account alias' }))
+const Ids = Schema.mutable(Schema.Array(Schema.String))
+const NullableId = Schema.NullOr(Schema.String)
+
+const folderSchema = Schema.Struct({
+  id: Schema.String,
+  type: Schema.Literal('folder'),
+  name: NonEmpty,
+  parentId: NullableId,
+  color: Schema.optional(Schema.String),
 })
 
-const targetSchema = z.object({
-  id: z.string(),
-  type: z.literal('target'),
-  parentId: z.string().nullable(),
-  displayName: z.string().min(1),
-  accountId: z.string().regex(/^(\d{12}|[a-z0-9][a-z0-9-]{1,61}[a-z0-9])$/),
-  accountAlias: z.string().optional(),
-  roleName: z.string().min(1),
-  destinationPath: z.string().optional(),
-  sourceAccount: z.string().optional(),
-  sourceIdentity: z.string().optional(),
+const targetSchema = Schema.Struct({
+  id: Schema.String,
+  type: Schema.Literal('target'),
+  parentId: NullableId,
+  displayName: NonEmpty,
+  accountId: AccountId,
+  accountAlias: Schema.optional(Schema.String),
+  roleName: NonEmpty,
+  destinationPath: Schema.optional(Schema.String),
+  sourceAccount: Schema.optional(Schema.String),
+  sourceIdentity: Schema.optional(Schema.String),
 })
 
-const catalogSchema = z.object({
-  foldersById: z.record(z.string(), folderSchema),
-  targetsById: z.record(z.string(), targetSchema),
-  childrenByFolderId: z.record(z.string(), z.array(z.string())),
-  rootChildIds: z.array(z.string()),
-}).superRefine((catalog, ctx) => {
+const catalogSchema = Schema.Struct({
+  foldersById: Schema.Record(Schema.String, folderSchema),
+  targetsById: Schema.Record(Schema.String, targetSchema),
+  childrenByFolderId: Schema.Record(Schema.String, Ids),
+  rootChildIds: Ids,
+}).check(Schema.makeFilter((catalog: CatalogState) => {
   // A parent cycle would hang every tree walk, so it is never accepted.
   const cycle = findFolderCycle(catalog)
-  if (cycle) ctx.addIssue({ code: 'custom', message: `Folder "${cycle}" is nested inside itself`, path: ['foldersById', cycle] })
+  return cycle ? { path: ['foldersById', cycle], issue: `Folder "${cycle}" is nested inside itself` } : undefined
+}))
+
+const usageSchema = Schema.Struct({
+  favoriteTargetIds: Ids,
+  recentTargetIds: Ids,
+  launchCountByTargetId: Schema.Record(Schema.String, Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  lastLaunchedAtByTargetId: Schema.Record(Schema.String, Schema.String),
 })
 
-const usageSchema = z.object({
-  favoriteTargetIds: z.array(z.string()),
-  recentTargetIds: z.array(z.string()),
-  launchCountByTargetId: z.record(z.string(), z.number().int().nonnegative()),
-  lastLaunchedAtByTargetId: z.record(z.string(), z.string()),
+const preferencesSchema = Schema.Struct({
+  switchRole: Schema.Struct({
+    autoSubmit: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  }).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
 })
 
-const switchRolePreferencesSchema = z.object({
-  autoSubmit: z.boolean().default(true),
+const uiSchema = Schema.Struct({
+  expandedFolderIds: Ids,
+  searchQuery: Schema.String,
+  selectedTargetId: NullableId,
 })
 
-const preferencesSchema = z.object({
-  switchRole: switchRolePreferencesSchema.default({
-    autoSubmit: true,
-  }),
-}) satisfies z.ZodType<PreferencesState>
-
-const uiSchema = z.object({
-  expandedFolderIds: z.array(z.string()),
-  searchQuery: z.string(),
-  selectedTargetId: z.string().nullable(),
-})
-
-export const appStorageSchema = z.object({
-  schemaVersion: z.number().int().default(STORAGE_VERSION),
+export const appStorageSchema = Schema.Struct({
+  schemaVersion: Schema.Int.pipe(Schema.withDecodingDefault(Effect.succeed(STORAGE_VERSION))),
   catalog: catalogSchema,
   usage: usageSchema,
-  preferences: preferencesSchema.default({
-    switchRole: {
-      autoSubmit: true,
-    },
-  }),
+  preferences: preferencesSchema.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   ui: uiSchema,
 })
 
-export const folderDraftSchema = z.object({
-  name: z.string().trim().min(1),
-  parentId: z.string().nullable(),
-  color: z.string().optional(),
-}) satisfies z.ZodType<FolderDraft>
+export const folderDraftSchema = Schema.Struct({
+  name: TrimmedNonEmpty,
+  parentId: NullableId,
+  color: Schema.optional(Schema.String),
+})
 
-export const targetDraftSchema = z.object({
-  displayName: z.string().trim().min(1),
-  parentId: z.string().nullable(),
-  accountId: z.string().regex(/^(\d{12}|[a-z0-9][a-z0-9-]{1,61}[a-z0-9])$/),
-  accountAlias: z.string().optional(),
-  roleName: z.string().trim().min(1),
-  destinationPath: z
-    .string()
-    .trim()
-    .refine((value) => value === '' || DESTINATION_PATH_PATTERN.test(value), 'Must be a console path starting with /')
-    .optional(),
-  sourceAccount: z.string().trim().optional(),
-  sourceIdentity: z.string().trim().optional(),
-}) satisfies z.ZodType<TargetDraft>
+export const targetDraftSchema = Schema.Struct({
+  displayName: TrimmedNonEmpty,
+  parentId: NullableId,
+  accountId: AccountId,
+  accountAlias: Schema.optional(Schema.String),
+  roleName: TrimmedNonEmpty,
+  destinationPath: Schema.optional(Schema.Trim.check(Schema.makeFilter(
+    (value: string) => value === '' || DESTINATION_PATH_PATTERN.test(value),
+    { message: 'Must be a console path starting with /' },
+  ))),
+  sourceAccount: Schema.optional(Schema.Trim),
+  sourceIdentity: Schema.optional(Schema.Trim),
+})
 
-export const switchRolePreferencesDraftSchema = z.object({
-  autoSubmit: z.boolean(),
-}) satisfies z.ZodType<SwitchRolePreferencesDraft>
+export const switchRolePreferencesDraftSchema = Schema.Struct({
+  autoSubmit: Schema.Boolean,
+})
+
+// Decoders throw a SchemaError (an Error) on invalid input; the parsed types must match the app's own types.
+export const decodeAppState: (value: unknown) => AppStorageState = Schema.decodeUnknownSync(appStorageSchema)
+export const decodeFolderDraft: (value: unknown) => FolderDraft = Schema.decodeUnknownSync(folderDraftSchema)
+export const decodeTargetDraft: (value: unknown) => TargetDraft = Schema.decodeUnknownSync(targetDraftSchema)
+export const decodeSwitchRolePreferencesDraft: (value: unknown) => SwitchRolePreferencesDraft =
+  Schema.decodeUnknownSync(switchRolePreferencesDraftSchema)
 
 function createFolder(id: string, name: string, parentId: string | null, color?: string): FolderNode {
   return { id, type: 'folder', name, parentId, color }
@@ -221,5 +228,5 @@ export const defaultAppState: AppStorageState = {
 }
 
 export function parseAppState(value: unknown): AppStorageState {
-  return appStorageSchema.parse(value)
+  return decodeAppState(value)
 }
