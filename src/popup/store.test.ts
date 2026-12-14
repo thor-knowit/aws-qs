@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { appActions, appRegistry, appStateAtom, persistErrorAtom, resetAppStore } from '@/popup/store'
+import { defaultAppState } from '@/domain/schema'
 import { STORAGE_KEY } from '@/shared/constants'
 import type { AppStorageState } from '@/shared/types'
 
@@ -88,5 +89,72 @@ describe('app store persistence', () => {
     vi.stubGlobal('chrome', { storage: { local: { set: async () => {}, get: async () => ({}) }, onChanged } })
     await appActions.initialize()
     expect(onChanged.addListener).toHaveBeenCalledOnce()
+  })
+
+  it('reset cancels saves still waiting behind a held one, so they never reach fresh storage', async () => {
+    let release: (() => void) | undefined
+    const oldWrites: string[] = []
+    vi.stubGlobal('chrome', {
+      storage: {
+        local: {
+          get: async () => ({}),
+          set: (items: Record<string, AppStorageState>) => {
+            oldWrites.push(items[STORAGE_KEY].ui.searchQuery)
+            return oldWrites.length === 2 ? new Promise<void>((resolve) => { release = resolve }) : Promise.resolve()
+          },
+        },
+        onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    })
+    await appActions.initialize()
+    appActions.setSearchQuery('A')
+    appActions.setSearchQuery('B')
+    await vi.waitFor(() => expect(release).toBeDefined())
+
+    resetAppStore()
+    const freshWrites: string[] = []
+    vi.stubGlobal('chrome', {
+      storage: {
+        local: {
+          get: async () => ({}),
+          set: async (items: Record<string, AppStorageState>) => { freshWrites.push(items[STORAGE_KEY].ui.searchQuery) },
+        },
+        onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    })
+    appActions.setSearchQuery('C')
+    await appActions.whenSaved()
+    release!()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    expect(freshWrites).toEqual(['C'])
+    expect(oldWrites).toEqual(['', 'A'])
+  })
+
+  it('ignores a load that started before a reset', async () => {
+    let finishOldLoad: ((items: Record<string, unknown>) => void) | undefined
+    const stale = { ...defaultAppState, ui: { ...defaultAppState.ui, searchQuery: 'stale' } }
+    vi.stubGlobal('chrome', {
+      storage: {
+        local: { get: () => new Promise((resolve) => { finishOldLoad = resolve }), set: async () => {} },
+        onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    })
+    const oldLoad = appActions.initialize()
+    await vi.waitFor(() => expect(finishOldLoad).toBeDefined())
+
+    resetAppStore()
+    const fresh = { ...defaultAppState, ui: { ...defaultAppState.ui, searchQuery: 'fresh' } }
+    vi.stubGlobal('chrome', {
+      storage: {
+        local: { get: async (key: string | null) => key === null ? {} : { [STORAGE_KEY]: fresh }, set: async () => {} },
+        onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    })
+    await appActions.initialize()
+    finishOldLoad!({ [STORAGE_KEY]: stale })
+    await oldLoad
+
+    expect(appRegistry.get(appStateAtom).ui.searchQuery).toBe('fresh')
   })
 })

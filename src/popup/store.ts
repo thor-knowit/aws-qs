@@ -1,10 +1,10 @@
 import { scheduleTask } from '@effect/atom-react'
-import { Context, Effect, Layer, ManagedRuntime, Semaphore } from 'effect'
+import { Effect, ManagedRuntime, Semaphore } from 'effect'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import { buildAwsSwitchUrl, getTarget } from '@/domain/catalog'
 import { defaultAppState, parseAppState } from '@/domain/schema'
 import * as mutations from '@/domain/mutations'
-import { AppStateRepository, StorageError, type StorageBackup } from '@/storage/chromeStorage'
+import { AppStateRepository, type StorageBackup } from '@/storage/chromeStorage'
 import { STORAGE_KEY } from '@/shared/constants'
 import { createId } from '@/shared/utils'
 import type {
@@ -26,29 +26,25 @@ export const persistErrorAtom = Atom.make<string | null>(null).pipe(Atom.keepAli
 /** The one registry both pages render from (see AppRegistryProvider) and actions write to. */
 export const appRegistry = AtomRegistry.make({ scheduleTask })
 
-/**
- * Saves snapshots one at a time, in the order they were committed. A write starts as soon as it is
- * requested when nothing is ahead of it, so a popup that closes right after an action still saves.
- */
-class AppStateWriter extends Context.Service<AppStateWriter, {
-  readonly write: (state: AppStorageState) => Effect.Effect<void, StorageError>
-}>()('aws-qs/AppStateWriter') {
-  static readonly layer = Layer.effect(AppStateWriter, Effect.gen(function* () {
-    const repo = yield* AppStateRepository
-    // Waiters are served first come, first served, which keeps writes in commit order.
-    const lock = yield* Semaphore.make(1)
-    return AppStateWriter.of({ write: (state) => lock.withPermits(1)(repo.save(state)) })
-  }))
-}
+const runtime = ManagedRuntime.make(AppStateRepository.live)
 
-const runtime = ManagedRuntime.make(Layer.provideMerge(AppStateWriter.layer, AppStateRepository.live))
+/**
+ * One page lifetime of the store. Its lock lets one save run at a time, in commit order (waiters are
+ * served first come, first served), and a save with nothing ahead of it starts at once, so a popup
+ * that closes right after an action still saves. resetAppStore aborts it, cancelling saves still
+ * running or waiting, and starts a new one.
+ */
+interface Session {
+  readonly lock: Semaphore.Semaphore
+  readonly abort: AbortController
+}
+const newSession = (): Session => ({ lock: Semaphore.makeUnsafe(1), abort: new AbortController() })
+let session = newSession()
 
 let lastWrite: Promise<void> = Promise.resolve()
 // Snapshots this context wrote, so their storage.onChanged echoes are not re-applied over newer local state.
 const pendingEchoes: string[] = []
 let storageSubscription: (() => void) | null = null
-// Bumped by resetAppStore, so writes from before a reset cannot report into the fresh store.
-let generation = 0
 
 const get = <A>(atom: Atom.Atom<A>) => appRegistry.get(atom)
 const set = <A>(atom: Atom.Writable<A>, value: A) => appRegistry.set(atom, value)
@@ -58,13 +54,16 @@ function persist(state: AppStorageState): Promise<void> {
   pendingEchoes.push(serialized)
   if (pendingEchoes.length > 50) pendingEchoes.shift()
 
-  const write = runtime.runPromise(Effect.flatMap(AppStateWriter, (writer) => writer.write(state)))
-  const writeGeneration = generation
+  const current = session
+  const write = runtime.runPromise(
+    Effect.flatMap(AppStateRepository, (repo) => current.lock.withPermits(1)(repo.save(state))),
+    { signal: current.abort.signal },
+  )
   lastWrite = write
   write.then(
-    () => { if (writeGeneration === generation) set(persistErrorAtom, null) },
+    () => { if (current === session) set(persistErrorAtom, null) },
     (error: unknown) => {
-      if (writeGeneration !== generation) return
+      if (current !== session) return
       const index = pendingEchoes.indexOf(serialized)
       if (index !== -1) pendingEchoes.splice(index, 1)
       set(persistErrorAtom, `Could not save changes: ${error instanceof Error ? error.message : String(error)}`)
@@ -136,7 +135,10 @@ async function launch(url: string, automation: { sourceAccount?: string; sourceR
 export const appActions = {
   async initialize() {
     subscribeToStorageChanges()
+    const current = session
     const { state, backup } = await runtime.runPromise(Effect.flatMap(AppStateRepository, (repo) => repo.load))
+    // A load that outlived a reset belongs to the old page.
+    if (current !== session) return
     set(appStateAtom, state)
     set(backupAtom, backup)
     set(hydratedAtom, true)
@@ -198,7 +200,8 @@ export const appActions = {
 
 /** Back to a freshly loaded page: default state, no pending writes, echoes or storage listener. For tests. */
 export function resetAppStore() {
-  generation += 1
+  session.abort.abort()
+  session = newSession()
   lastWrite = Promise.resolve()
   pendingEchoes.length = 0
   storageSubscription?.()
