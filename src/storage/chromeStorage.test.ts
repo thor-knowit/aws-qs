@@ -27,7 +27,9 @@ describe('loadAppState', () => {
     vi.stubGlobal('chrome', { storage: { local: area } })
   }
 
-  beforeEach(() => vi.spyOn(console, 'error').mockImplementation(() => {}))
+  let log: ReturnType<typeof vi.spyOn>
+  // Effect's default logger writes every level through console.log.
+  beforeEach(() => { log = vi.spyOn(console, 'log').mockImplementation(() => {}) })
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
@@ -44,6 +46,19 @@ describe('loadAppState', () => {
     expect(backup!.key).toMatch(new RegExp(`^${STORAGE_KEY}\\.backup-\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$`))
     expect(area.data[backup!.key]).toEqual(broken)
     expect(JSON.parse(backup!.raw)).toEqual(broken)
+    expect(log).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('stored state is invalid'), expect.anything())
+  })
+
+  it('leaves unreadable state in place when its backup cannot be written', async () => {
+    const broken = { nonsense: true }
+    install({ [STORAGE_KEY]: broken })
+    const set = area.set
+    area.set = (items) => Object.keys(items).some((key) => key.includes('.backup-'))
+      ? Promise.reject(new Error('QUOTA_BYTES quota exceeded'))
+      : set(items)
+
+    await expect(loadAppState()).rejects.toBeInstanceOf(StorageError)
+    expect(area.data[STORAGE_KEY]).toEqual(broken)
   })
 
   it('keeps reporting the backup on later loads until it is discarded', async () => {
