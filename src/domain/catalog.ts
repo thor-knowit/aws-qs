@@ -1,5 +1,6 @@
 import type { FolderId, NodeId, SearchResult, TargetId } from '@/shared/types'
 import type { AppStorageState, FolderNode, TargetNode } from '@/shared/types'
+import { AWS_CONSOLE_ORIGIN, DEFAULT_DESTINATION_PATH, DESTINATION_PATH_PATTERN } from '@/shared/constants'
 
 export function isFolderId(state: AppStorageState, id: NodeId): id is FolderId {
   return id in state.catalog.foldersById
@@ -25,9 +26,11 @@ export function getNodePath(state: AppStorageState, id: NodeId): string[] {
 
 export function getFolderPath(state: AppStorageState, parentId: FolderId | null): string[] {
   const path: string[] = []
+  const seen = new Set<FolderId>()
   let currentId = parentId
 
-  while (currentId) {
+  while (currentId && !seen.has(currentId)) {
+    seen.add(currentId)
     const folder = state.catalog.foldersById[currentId]
     if (!folder) break
     path.unshift(folder.name)
@@ -88,16 +91,19 @@ export function searchCatalog(state: AppStorageState, query: string): SearchResu
 
   for (const target of Object.values(state.catalog.targetsById)) {
     const path = getTargetPathLabel(state, target.id)
-    const score =
+    const textScore =
       scoreText(target.displayName, normalizedQuery) +
       scoreText(target.roleName, normalizedQuery) +
       scoreText(target.accountId, normalizedQuery) +
       scoreText(target.accountAlias ?? '', normalizedQuery) +
-      scoreText(path, normalizedQuery) +
-      (state.usage.favoriteTargetIds.includes(target.id) ? 10 : 0) +
-      (state.usage.recentTargetIds.includes(target.id) ? 6 : 0)
+      scoreText(path, normalizedQuery)
 
-    if (score > 0) {
+    if (textScore > 0) {
+      const score =
+        textScore +
+        (state.usage.favoriteTargetIds.includes(target.id) ? 10 : 0) +
+        (state.usage.recentTargetIds.includes(target.id) ? 6 : 0)
+
       results.push({
         id: target.id,
         type: target.type,
@@ -114,9 +120,20 @@ export function searchCatalog(state: AppStorageState, query: string): SearchResu
   return results.sort((left, right) => right.score - left.score || left.path.localeCompare(right.path))
 }
 
+export function resolveConsoleDestination(destinationPath: string | undefined): URL {
+  const fallback = new URL(DEFAULT_DESTINATION_PATH, AWS_CONSOLE_ORIGIN)
+  if (!destinationPath || !DESTINATION_PATH_PATTERN.test(destinationPath)) return fallback
+
+  try {
+    const url = new URL(destinationPath, AWS_CONSOLE_ORIGIN)
+    return url.origin === AWS_CONSOLE_ORIGIN ? url : fallback
+  } catch {
+    return fallback
+  }
+}
+
 export function buildAwsSwitchUrl(target: TargetNode): string {
-  const destination = target.destinationPath ?? '/console/home'
-  const destinationUrl = new URL(`https://console.aws.amazon.com${destination}`)
+  const destinationUrl = resolveConsoleDestination(target.destinationPath)
   const switchUrl = new URL('https://signin.aws.amazon.com/switchrole')
   switchUrl.searchParams.set('account', target.accountId)
   switchUrl.searchParams.set('roleName', target.roleName)

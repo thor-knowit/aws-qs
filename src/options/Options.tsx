@@ -237,19 +237,11 @@ function FolderEditorPanel({ folderId }: { folderId: FolderId }) {
   const reorderSibling = useAppStore((s) => s.reorderSibling)
 
   const folder = state.catalog.foldersById[folderId]
-  const [draft, setDraft] = useState<FolderDraft>(EMPTY_FOLDER_DRAFT)
+  // The panel is keyed by folder id, so the draft is seeded once per selected folder.
+  const [draft, setDraft] = useState<FolderDraft>(() =>
+    folder ? { name: folder.name, parentId: folder.parentId, color: folder.color } : EMPTY_FOLDER_DRAFT,
+  )
   const [errors, setErrors] = useState<Record<string, string>>({})
-
-  // Reset the draft when a different folder is selected (adjust state during
-  // render instead of in an effect to avoid a cascading re-render).
-  const [prevFolder, setPrevFolder] = useState(folder)
-  if (folder !== prevFolder) {
-    setPrevFolder(folder)
-    if (folder) {
-      setDraft({ name: folder.name, parentId: folder.parentId, color: folder.color })
-      setErrors({})
-    }
-  }
 
   if (!folder) return <EmptyEditor />
 
@@ -320,28 +312,22 @@ function TargetEditorPanel({ targetId }: { targetId: TargetId }) {
   const reorderSibling = useAppStore((s) => s.reorderSibling)
 
   const target = state.catalog.targetsById[targetId]
-  const [draft, setDraft] = useState<TargetDraft>(EMPTY_TARGET_DRAFT)
+  // The panel is keyed by target id, so the draft is seeded once per selected target.
+  const [draft, setDraft] = useState<TargetDraft>(() =>
+    target
+      ? {
+          displayName: target.displayName,
+          parentId: target.parentId,
+          accountId: target.accountId,
+          accountAlias: target.accountAlias,
+          roleName: target.roleName,
+          destinationPath: target.destinationPath,
+          sourceAccount: target.sourceAccount,
+          sourceIdentity: target.sourceIdentity,
+        }
+      : EMPTY_TARGET_DRAFT,
+  )
   const [errors, setErrors] = useState<Record<string, string>>({})
-
-  // Reset the draft when a different target is selected (adjust state during
-  // render instead of in an effect to avoid a cascading re-render).
-  const [prevTarget, setPrevTarget] = useState(target)
-  if (target !== prevTarget) {
-    setPrevTarget(target)
-    if (target) {
-      setDraft({
-        displayName: target.displayName,
-        parentId: target.parentId,
-        accountId: target.accountId,
-        accountAlias: target.accountAlias,
-        roleName: target.roleName,
-        destinationPath: target.destinationPath,
-        sourceAccount: target.sourceAccount,
-        sourceIdentity: target.sourceIdentity,
-      })
-      setErrors({})
-    }
-  }
 
   if (!target) return <EmptyEditor />
 
@@ -476,10 +462,7 @@ function NewFolderPanel({ onCreated }: { onCreated: (id: FolderId) => void }) {
     setErrors(errs)
     if (Object.keys(errs).length > 0) return
 
-    createFolder(draft)
-    const folders = Object.values(useAppStore.getState().state.catalog.foldersById)
-    const created = folders.find((f) => f.name === draft.name)
-    if (created) onCreated(created.id)
+    onCreated(createFolder(draft))
     setDraft(EMPTY_FOLDER_DRAFT)
     setErrors({})
   }
@@ -530,10 +513,7 @@ function NewTargetPanel({ onCreated }: { onCreated: (id: TargetId) => void }) {
     setErrors(errs)
     if (Object.keys(errs).length > 0) return
 
-    createTarget(draft)
-    const targets = Object.values(useAppStore.getState().state.catalog.targetsById)
-    const created = targets.find((t) => t.displayName === draft.displayName && t.accountId === draft.accountId)
-    if (created) onCreated(created.id)
+    onCreated(createTarget(draft))
     setDraft(EMPTY_TARGET_DRAFT)
     setErrors({})
   }
@@ -604,10 +584,10 @@ function NewTargetPanel({ onCreated }: { onCreated: (id: TargetId) => void }) {
   )
 }
 
-function ImportExportPanel() {
+function ImportExportPanel({ initialBuffer = '' }: { initialBuffer?: string }) {
   const exportState = useAppStore((s) => s.exportState)
   const importState = useAppStore((s) => s.importState)
-  const [buffer, setBuffer] = useState('')
+  const [buffer, setBuffer] = useState(initialBuffer)
   const [status, setStatus] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -634,8 +614,8 @@ function ImportExportPanel() {
             Export JSON
           </ActionButton>
           <ActionButton
-            onClick={() => {
-              try { importState(buffer); setStatus('Imported successfully.'); setError(null) }
+            onClick={async () => {
+              try { await importState(buffer); setStatus('Imported successfully.'); setError(null) }
               catch (e) { setError(e instanceof Error ? e.message : 'Import failed.'); setStatus(null) }
             }}
             className="flex-1"
@@ -699,6 +679,35 @@ function SwitchRolePreferencesPanel() {
   )
 }
 
+function StorageAlerts({ onRecover }: { onRecover: (raw: string) => void }) {
+  const backup = useAppStore((s) => s.backup)
+  const persistError = useAppStore((s) => s.persistError)
+  const discardBackup = useAppStore((s) => s.discardBackup)
+  const dismissPersistError = useAppStore((s) => s.dismissPersistError)
+
+  if (!backup && !persistError) return null
+
+  return (
+    <div className="mb-5 space-y-2">
+      {backup ? (
+        <div className="rounded border border-amber-900/60 bg-amber-950/30 p-3 text-[12px] text-amber-200">
+          <p>Saved data could not be read, so the catalog was reset. The unreadable data was kept as a backup.</p>
+          <div className="mt-2 flex gap-2">
+            <ActionButton onClick={() => onRecover(backup.raw)}>Open backup in Import</ActionButton>
+            <ActionButton onClick={() => { void discardBackup() }}>Discard backup</ActionButton>
+          </div>
+        </div>
+      ) : null}
+      {persistError ? (
+        <div className="flex items-start justify-between gap-3 rounded border border-rose-900/60 bg-rose-950/30 p-3 text-[12px] text-rose-200">
+          <p>{persistError}</p>
+          <button onClick={dismissPersistError} className="text-rose-400 hover:text-rose-200" aria-label="Dismiss">✕</button>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 function EmptyEditor() {
   return (
     <div className="flex h-full flex-col items-center justify-center text-center">
@@ -715,7 +724,7 @@ type EditorView =
   | { kind: 'target'; id: TargetId }
   | { kind: 'new-folder' }
   | { kind: 'new-target' }
-  | { kind: 'import-export' }
+  | { kind: 'import-export'; initialBuffer?: string }
   | { kind: 'switch-preferences' }
   | { kind: 'empty' }
 
@@ -786,11 +795,12 @@ export default function Options() {
 
         {/* Editor area */}
         <div className="mx-auto max-w-xl px-6 py-6">
-          {view.kind === 'folder' ? <FolderEditorPanel folderId={view.id} /> : null}
-          {view.kind === 'target' ? <TargetEditorPanel targetId={view.id} /> : null}
+          <StorageAlerts onRecover={(raw) => setView({ kind: 'import-export', initialBuffer: raw })} />
+          {view.kind === 'folder' ? <FolderEditorPanel key={view.id} folderId={view.id} /> : null}
+          {view.kind === 'target' ? <TargetEditorPanel key={view.id} targetId={view.id} /> : null}
           {view.kind === 'new-folder' ? <NewFolderPanel onCreated={(id) => { setView({ kind: 'folder', id }); globalThis.history.replaceState(null, '', `#edit=${id}`) }} /> : null}
           {view.kind === 'new-target' ? <NewTargetPanel onCreated={(id) => { setView({ kind: 'target', id }); globalThis.history.replaceState(null, '', `#edit=${id}`) }} /> : null}
-          {view.kind === 'import-export' ? <ImportExportPanel /> : null}
+          {view.kind === 'import-export' ? <ImportExportPanel key={view.initialBuffer ?? ''} initialBuffer={view.initialBuffer} /> : null}
           {view.kind === 'switch-preferences' ? <SwitchRolePreferencesPanel /> : null}
           {view.kind === 'empty' ? <EmptyEditor /> : null}
         </div>

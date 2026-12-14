@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { STORAGE_VERSION } from '@/shared/constants'
+import { DESTINATION_PATH_PATTERN, STORAGE_VERSION } from '@/shared/constants'
+import { findFolderCycle } from '@/domain/integrity'
 import type {
   AppStorageState,
   CatalogState,
@@ -37,6 +38,10 @@ const catalogSchema = z.object({
   targetsById: z.record(z.string(), targetSchema),
   childrenByFolderId: z.record(z.string(), z.array(z.string())),
   rootChildIds: z.array(z.string()),
+}).superRefine((catalog, ctx) => {
+  // A parent cycle would hang every tree walk, so it is never accepted.
+  const cycle = findFolderCycle(catalog)
+  if (cycle) ctx.addIssue({ code: 'custom', message: `Folder "${cycle}" is nested inside itself`, path: ['foldersById', cycle] })
 })
 
 const usageSchema = z.object({
@@ -86,7 +91,11 @@ export const targetDraftSchema = z.object({
   accountId: z.string().regex(/^(\d{12}|[a-z0-9][a-z0-9-]{1,61}[a-z0-9])$/),
   accountAlias: z.string().optional(),
   roleName: z.string().trim().min(1),
-  destinationPath: z.string().optional(),
+  destinationPath: z
+    .string()
+    .trim()
+    .refine((value) => value === '' || DESTINATION_PATH_PATTERN.test(value), 'Must be a console path starting with /')
+    .optional(),
   sourceAccount: z.string().trim().optional(),
   sourceIdentity: z.string().trim().optional(),
 }) satisfies z.ZodType<TargetDraft>

@@ -14,6 +14,36 @@ describe('catalog domain', () => {
     expect(results[0]?.label).toBe('Admin')
   })
 
+  it('returns nothing for a query that matches no text, even with pinned and recent targets', () => {
+    expect(searchCatalog(defaultAppState, 'zzzz-no-such-role')).toEqual([])
+  })
+
+  it('still ranks pinned targets above equal text matches', () => {
+    const results = searchCatalog(defaultAppState, 'acme-prod')
+    expect(results[0]?.id).toBe('target-acme-admin')
+  })
+
+  it.each([
+    ['@evil.example/x'],
+    ['ec2/home'],
+    ['//evil.example/x'],
+    ['/\\evil.example/x'],
+    [':x'],
+  ])('keeps the redirect on the AWS console for destinationPath %j', (destinationPath) => {
+    const target = { ...defaultAppState.catalog.targetsById['target-acme-admin'], destinationPath }
+    const redirect = new URL(new URL(buildAwsSwitchUrl(target)).searchParams.get('redirect_uri')!)
+
+    expect(redirect.origin).toBe('https://console.aws.amazon.com')
+    expect(redirect.pathname).toBe('/console/home')
+  })
+
+  it('keeps a valid destinationPath with its query string', () => {
+    const target = { ...defaultAppState.catalog.targetsById['target-acme-admin'], destinationPath: '/ec2/home?region=eu-west-1' }
+    const redirect = new URL(buildAwsSwitchUrl(target)).searchParams.get('redirect_uri')
+
+    expect(redirect).toBe('https://console.aws.amazon.com/ec2/home?region=eu-west-1')
+  })
+
   it('builds deterministic AWS switch URLs', () => {
     const target = defaultAppState.catalog.targetsById['target-acme-admin']
     const url = buildAwsSwitchUrl(target)

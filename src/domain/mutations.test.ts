@@ -186,4 +186,69 @@ describe('catalog mutations', () => {
 
     expect(() => importCatalogState(defaultAppState, badPayload)).toThrow()
   })
+
+  it('creates folders and targets under a caller-provided id', () => {
+    const withFolder = createFolder(defaultAppState, { name: 'Production', parentId: null }, 'folder-new')
+    expect(withFolder.catalog.foldersById['folder-new']?.name).toBe('Production')
+
+    const withTarget = createTarget(
+      withFolder,
+      { displayName: 'Admin', parentId: 'folder-new', accountId: '123456789012', roleName: 'Admin' },
+      'target-new',
+    )
+    expect(withTarget.catalog.childrenByFolderId['folder-new']).toEqual(['target-new'])
+  })
+
+  it('rejects destination paths that are not root-relative console paths', () => {
+    const draft = { displayName: 'X', parentId: null, accountId: '123456789012', roleName: 'R' }
+    expect(() => createTarget(defaultAppState, { ...draft, destinationPath: '@evil.example/x' })).toThrow()
+    expect(() => createTarget(defaultAppState, { ...draft, destinationPath: '//evil.example' })).toThrow()
+
+    const blank = createTarget(defaultAppState, { ...draft, destinationPath: '' }, 'target-blank')
+    expect(blank.catalog.targetsById['target-blank']?.destinationPath).toBeUndefined()
+  })
+
+  it('refuses to move a folder into its own subfolder', () => {
+    expect(() => moveNode(defaultAppState, { nodeId: 'folder-acme', nextParentId: 'folder-acme-prod' })).toThrow()
+    expect(() =>
+      updateFolder(defaultAppState, 'folder-acme', { name: 'Acme Corp', parentId: 'folder-acme-prod' }),
+    ).toThrow()
+  })
+
+  it('rejects imports whose folders form a cycle', () => {
+    const payload = JSON.parse(exportCatalogState(defaultAppState))
+    payload.catalog.foldersById['folder-acme'].parentId = 'folder-acme-prod'
+    payload.catalog.rootChildIds = ['folder-beta']
+    payload.catalog.childrenByFolderId['folder-acme-prod'].push('folder-acme')
+
+    expect(() => importCatalogState(defaultAppState, JSON.stringify(payload))).toThrow(/nested inside itself/)
+  })
+
+  it('rejects imports whose child lists reference missing nodes', () => {
+    const payload = JSON.parse(exportCatalogState(defaultAppState))
+    payload.catalog.rootChildIds.push('folder-ghost')
+
+    expect(() => importCatalogState(defaultAppState, JSON.stringify(payload))).toThrow(/does not exist/)
+  })
+
+  it('rejects import payloads without a catalog', () => {
+    expect(() => importCatalogState(defaultAppState, '{}')).toThrow(/exported catalog/)
+    expect(() => importCatalogState(defaultAppState, 'null')).toThrow(/exported catalog/)
+  })
+
+  it('drops usage entries for targets that are not in the imported catalog', () => {
+    const payload = JSON.parse(exportCatalogState(defaultAppState))
+    delete payload.usage
+    payload.catalog = {
+      foldersById: {},
+      targetsById: { 'target-only': { ...payload.catalog.targetsById['target-acme-admin'], id: 'target-only', parentId: null } },
+      childrenByFolderId: {},
+      rootChildIds: ['target-only'],
+    }
+
+    const next = importCatalogState(defaultAppState, JSON.stringify(payload))
+    expect(next.usage.favoriteTargetIds).toEqual([])
+    expect(next.usage.recentTargetIds).toEqual([])
+    expect(next.usage.launchCountByTargetId).toEqual({})
+  })
 })
