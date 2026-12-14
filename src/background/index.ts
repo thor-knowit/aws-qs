@@ -108,9 +108,3 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   return true
 })
 
-if (chrome.commands?.onCommand) {
-  chrome.commands.onCommand.addListener((command) => {
-    if (command !== 'open-popup') return
-    void chrome.action.openPopup?.()
-  })
-}

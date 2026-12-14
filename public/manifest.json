@@ -9,10 +9,9 @@
     "48": "extension-icon-48.png",
     "128": "extension-icon-128.png"
   },
-  "permissions": ["storage", "tabs", "scripting"],
+  "permissions": ["storage", "scripting"],
   "host_permissions": [
-    "https://signin.aws.amazon.com/*",
-    "https://console.aws.amazon.com/*"
+    "https://signin.aws.amazon.com/*"
   ],
   "action": {
     "default_title": "AWS Quick Switch",
@@ -29,7 +28,7 @@
     "type": "module"
   },
   "commands": {
-    "open-popup": {
+    "_execute_action": {
       "suggested_key": {
         "default": "Ctrl+Shift+A",
         "mac": "Command+Shift+A"
