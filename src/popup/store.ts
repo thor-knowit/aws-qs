@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { buildAwsSwitchUrl, getTarget, searchCatalog } from '@/domain/catalog'
-import { defaultAppState } from '@/domain/schema'
+import { defaultAppState, parseAppState } from '@/domain/schema'
 import {
   createFolder,
   createTarget,
@@ -18,7 +18,9 @@ import {
   updateFolder,
   updateTarget,
 } from '@/domain/mutations'
-import { loadAppState, saveAppState } from '@/storage/chromeStorage'
+import { discardBackup, loadAppState, saveAppState, type StorageBackup } from '@/storage/chromeStorage'
+import { STORAGE_KEY } from '@/shared/constants'
+import { createId } from '@/shared/utils'
 import type {
   AppStorageState,
   FolderDraft,
@@ -38,40 +40,107 @@ interface ActivateTargetOptions {
 interface AppStore {
   hydrated: boolean
   state: AppStorageState
+  backup: StorageBackup | null
+  persistError: string | null
   initialize: () => Promise<void>
+  discardBackup: () => Promise<void>
+  dismissPersistError: () => void
   setSearchQuery: (query: string) => void
   toggleFolderExpanded: (folderId: FolderId) => void
   toggleFavorite: (targetId: TargetId) => void
   activateTarget: (targetId: TargetId, options?: ActivateTargetOptions) => Promise<void>
   updateSwitchRolePreferences: (draft: SwitchRolePreferencesDraft) => void
-  createFolder: (draft: FolderDraft) => void
+  createFolder: (draft: FolderDraft) => FolderId
   updateFolder: (folderId: FolderId, draft: FolderDraft) => void
-  createTarget: (draft: TargetDraft) => void
+  createTarget: (draft: TargetDraft) => TargetId
   updateTarget: (targetId: TargetId, draft: TargetDraft) => void
   deleteFolder: (folderId: FolderId) => void
   deleteTarget: (targetId: TargetId) => void
   moveNode: (draft: MoveNodeDraft) => void
   reorderSibling: (nodeId: NodeId, direction: 'up' | 'down') => void
   exportState: () => string
-  importState: (raw: string) => void
+  importState: (raw: string) => Promise<void>
   getSearchResults: () => SearchResult[]
 }
 
-async function persist(state: AppStorageState) {
-  await saveAppState(state)
+type SetStore = (partial: Partial<AppStore>) => void
+
+// Writes are chained so they reach storage in commit order.
+let writeQueue: Promise<void> = Promise.resolve()
+// Snapshots this context wrote, so their storage.onChanged echoes are not re-applied over newer local state.
+const pendingEchoes: string[] = []
+let subscribedToStorage = false
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
-function commit(set: (partial: Partial<AppStore>) => void, next: AppStorageState) {
+function persist(set: SetStore, state: AppStorageState): Promise<void> {
+  const serialized = JSON.stringify(state)
+  pendingEchoes.push(serialized)
+  if (pendingEchoes.length > 50) pendingEchoes.shift()
+
+  const write = writeQueue.then(() => saveAppState(state))
+  writeQueue = write.then(
+    () => set({ persistError: null }),
+    (error: unknown) => {
+      const index = pendingEchoes.indexOf(serialized)
+      if (index !== -1) pendingEchoes.splice(index, 1)
+      set({ persistError: `Could not save changes: ${errorMessage(error)}` })
+    },
+  )
+  return write
+}
+
+function commit(set: SetStore, next: AppStorageState) {
   set({ state: next })
-  void persist(next)
+  persist(set, next).catch(() => {
+    // Surfaced through persistError.
+  })
+}
+
+function subscribeToStorageChanges(set: SetStore) {
+  const onChanged = globalThis.chrome?.storage?.onChanged
+  if (subscribedToStorage || !onChanged) return
+  subscribedToStorage = true
+
+  onChanged.addListener((changes, areaName) => {
+    if (areaName !== 'local' || !(STORAGE_KEY in changes)) return
+    const value = changes[STORAGE_KEY].newValue
+    if (value === undefined) return
+
+    const echoIndex = pendingEchoes.indexOf(JSON.stringify(value))
+    if (echoIndex !== -1) {
+      pendingEchoes.splice(echoIndex, 1)
+      return
+    }
+
+    try {
+      set({ state: parseAppState(value) })
+    } catch (error) {
+      console.error('AWS Quick Switch: ignoring invalid state written by another page', error)
+    }
+  })
 }
 
 export const useAppStore = create<AppStore>((set, get) => ({
   hydrated: false,
   state: defaultAppState,
+  backup: null,
+  persistError: null,
   async initialize() {
-    const state = await loadAppState()
-    set({ hydrated: true, state })
+    subscribeToStorageChanges(set)
+    const { state, backup } = await loadAppState()
+    set({ hydrated: true, state, backup })
+  },
+  async discardBackup() {
+    const backup = get().backup
+    if (!backup) return
+    await discardBackup(backup.key)
+    set({ backup: null })
+  },
+  dismissPersistError() {
+    set({ persistError: null })
   },
   setSearchQuery(query) {
     const next = setSearchQuery(get().state, query)
@@ -90,16 +159,18 @@ export const useAppStore = create<AppStore>((set, get) => ({
     commit(set, next)
   },
   createFolder(draft) {
-    const next = createFolder(get().state, draft)
-    commit(set, next)
+    const folderId = createId('folder')
+    commit(set, createFolder(get().state, draft, folderId))
+    return folderId
   },
   updateFolder(folderId, draft) {
     const next = updateFolder(get().state, folderId, draft)
     commit(set, next)
   },
   createTarget(draft) {
-    const next = createTarget(get().state, draft)
-    commit(set, next)
+    const targetId = createId('target')
+    commit(set, createTarget(get().state, draft, targetId))
+    return targetId
   },
   updateTarget(targetId, draft) {
     const next = updateTarget(get().state, targetId, draft)
@@ -124,14 +195,14 @@ export const useAppStore = create<AppStore>((set, get) => ({
   exportState() {
     return exportCatalogState(get().state)
   },
-  importState(raw) {
+  async importState(raw) {
     const next = importCatalogState(get().state, raw)
-    commit(set, next)
+    set({ state: next })
+    await persist(set, next)
   },
   async activateTarget(targetId, options) {
     const next = selectTarget(get().state, targetId)
-    set({ state: next })
-    await persist(next)
+    commit(set, next)
 
     const target = getTarget(next, targetId)
     if (!target) return
@@ -148,12 +219,12 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
     if (globalThis.chrome?.runtime?.sendMessage) {
       try {
-        await globalThis.chrome.runtime.sendMessage({
+        const response: { ok?: boolean } | undefined = await globalThis.chrome.runtime.sendMessage({
           type: 'aws-quick-switch/launch-target',
           url,
           automation,
         })
-        return
+        if (response?.ok) return
       } catch {
         // Fall through to direct tab/window launch for local preview or stale workers.
       }

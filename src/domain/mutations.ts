@@ -10,6 +10,7 @@ import type {
 } from '@/shared/types'
 import { createId, unique } from '@/shared/utils'
 import { appStorageSchema, folderDraftSchema, switchRolePreferencesDraftSchema, targetDraftSchema } from '@/domain/schema'
+import { findCatalogIntegrityIssue, isSelfOrDescendant } from '@/domain/integrity'
 
 function removeNodeFromList(ids: NodeId[], nodeId: NodeId): NodeId[] {
   return ids.filter((id) => id !== nodeId)
@@ -162,11 +163,14 @@ export function updateSwitchRolePreferences(
   }
 }
 
-export function createFolder(state: AppStorageState, draft: FolderDraft): AppStorageState {
+export function createFolder(
+  state: AppStorageState,
+  draft: FolderDraft,
+  folderId: FolderId = createId('folder'),
+): AppStorageState {
   const parsed = folderDraftSchema.parse(draft)
   assertParentExists(state, parsed.parentId)
 
-  const folderId = createId('folder')
   const nextState = {
     ...state,
     catalog: {
@@ -210,8 +214,8 @@ export function updateFolder(state: AppStorageState, folderId: FolderId, draft: 
   const parsed = folderDraftSchema.parse(draft)
   assertParentExists(state, parsed.parentId)
 
-  if (parsed.parentId === folderId) {
-    throw new Error('Folder cannot be its own parent')
+  if (isSelfOrDescendant(state.catalog, folderId, parsed.parentId)) {
+    throw new Error('Folder cannot be moved into itself or one of its subfolders')
   }
 
   let nextState: AppStorageState = {
@@ -241,11 +245,14 @@ export function updateFolder(state: AppStorageState, folderId: FolderId, draft: 
   return nextState
 }
 
-export function createTarget(state: AppStorageState, draft: TargetDraft): AppStorageState {
+export function createTarget(
+  state: AppStorageState,
+  draft: TargetDraft,
+  targetId: TargetId = createId('target'),
+): AppStorageState {
   const parsed = targetDraftSchema.parse(draft)
   assertParentExists(state, parsed.parentId)
 
-  const targetId = createId('target')
   const nextState = {
     ...state,
     catalog: {
@@ -260,7 +267,7 @@ export function createTarget(state: AppStorageState, draft: TargetDraft): AppSto
           accountId: parsed.accountId,
           accountAlias: parsed.accountAlias,
           roleName: parsed.roleName,
-          destinationPath: parsed.destinationPath,
+          destinationPath: normalizeOptionalText(parsed.destinationPath),
           sourceAccount: normalizeOptionalText(parsed.sourceAccount),
           sourceIdentity: normalizeOptionalText(parsed.sourceIdentity),
         },
@@ -303,7 +310,7 @@ export function updateTarget(state: AppStorageState, targetId: TargetId, draft: 
           accountId: parsed.accountId,
           accountAlias: parsed.accountAlias,
           roleName: parsed.roleName,
-          destinationPath: parsed.destinationPath,
+          destinationPath: normalizeOptionalText(parsed.destinationPath),
           sourceAccount: normalizeOptionalText(parsed.sourceAccount),
           sourceIdentity: normalizeOptionalText(parsed.sourceIdentity),
         },
@@ -350,8 +357,8 @@ export function moveNode(state: AppStorageState, draft: MoveNodeDraft): AppStora
 
   if (draft.nodeId in state.catalog.foldersById) {
     const folder = state.catalog.foldersById[draft.nodeId]
-    if (draft.nextParentId === folder.id) {
-      throw new Error('Folder cannot be its own parent')
+    if (isSelfOrDescendant(state.catalog, folder.id, draft.nextParentId)) {
+      throw new Error('Folder cannot be moved into itself or one of its subfolders')
     }
 
     let nextState = setParentList(
@@ -514,26 +521,42 @@ export function importCatalogState(state: AppStorageState, raw: string): AppStor
     throw new Error('Import payload is not valid JSON')
   }
 
-  const candidate = {
-    schemaVersion:
-      (parsed as Partial<AppStorageState>)?.schemaVersion ?? state.schemaVersion,
-    catalog: (parsed as Partial<AppStorageState>)?.catalog ?? state.catalog,
-    usage: (parsed as Partial<AppStorageState>)?.usage ?? state.usage,
-    preferences: (parsed as Partial<AppStorageState>)?.preferences ?? state.preferences,
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !('catalog' in parsed)) {
+    throw new Error('Import payload must be an exported catalog object')
+  }
+
+  const payload = parsed as Partial<AppStorageState>
+  const validated = appStorageSchema.parse({
+    schemaVersion: payload.schemaVersion ?? state.schemaVersion,
+    catalog: payload.catalog,
+    usage: payload.usage ?? state.usage,
+    preferences: payload.preferences ?? state.preferences,
     ui: {
       expandedFolderIds: [],
       selectedTargetId: null,
       searchQuery: '',
     },
+  })
+
+  const issue = findCatalogIntegrityIssue(validated.catalog)
+  if (issue) {
+    throw new Error(`Import payload is inconsistent: ${issue}`)
   }
 
-  const validated = appStorageSchema.parse(candidate)
+  const known = (id: string) => id in validated.catalog.targetsById
+  const keepKnown = <T,>(record: Record<string, T>) =>
+    Object.fromEntries(Object.entries(record).filter(([id]) => known(id)))
 
   return {
     ...state,
     schemaVersion: validated.schemaVersion,
     catalog: validated.catalog,
-    usage: validated.usage,
+    usage: {
+      favoriteTargetIds: validated.usage.favoriteTargetIds.filter(known),
+      recentTargetIds: validated.usage.recentTargetIds.filter(known),
+      launchCountByTargetId: keepKnown(validated.usage.launchCountByTargetId),
+      lastLaunchedAtByTargetId: keepKnown(validated.usage.lastLaunchedAtByTargetId),
+    },
     preferences: validated.preferences,
     ui: {
       ...state.ui,

@@ -1,0 +1,62 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defaultAppState } from '@/domain/schema'
+import { STORAGE_KEY } from '@/shared/constants'
+import { discardBackup, loadAppState } from '@/storage/chromeStorage'
+
+function fakeStorageArea(initial: Record<string, unknown>) {
+  const data: Record<string, unknown> = { ...initial }
+  return {
+    data,
+    async get(key: string | null) {
+      return key === null ? { ...data } : key in data ? { [key]: data[key] } : {}
+    },
+    async set(items: Record<string, unknown>) {
+      Object.assign(data, structuredClone(items))
+    },
+    async remove(key: string) {
+      delete data[key]
+    },
+  }
+}
+
+describe('loadAppState', () => {
+  let area: ReturnType<typeof fakeStorageArea>
+
+  function install(initial: Record<string, unknown>) {
+    area = fakeStorageArea(initial)
+    vi.stubGlobal('chrome', { storage: { local: area } })
+  }
+
+  beforeEach(() => vi.spyOn(console, 'error').mockImplementation(() => {}))
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('backs up unreadable state instead of discarding it', async () => {
+    const broken = { ...defaultAppState, ui: { ...defaultAppState.ui, searchQuery: null } }
+    install({ [STORAGE_KEY]: broken })
+
+    const { state, backup } = await loadAppState()
+
+    expect(state).toEqual(defaultAppState)
+    expect(backup).not.toBeNull()
+    expect(area.data[backup!.key]).toEqual(broken)
+    expect(JSON.parse(backup!.raw)).toEqual(broken)
+  })
+
+  it('keeps reporting the backup on later loads until it is discarded', async () => {
+    install({ [STORAGE_KEY]: { nonsense: true } })
+    const { backup } = await loadAppState()
+
+    expect((await loadAppState()).backup?.key).toBe(backup!.key)
+
+    await discardBackup(backup!.key)
+    expect((await loadAppState()).backup).toBeNull()
+  })
+
+  it('loads valid state without a backup', async () => {
+    install({ [STORAGE_KEY]: defaultAppState })
+    expect(await loadAppState()).toEqual({ state: defaultAppState, backup: null })
+  })
+})

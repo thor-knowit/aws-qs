@@ -74,31 +74,34 @@ function SearchPanel() {
             const isActive = targetIndex !== -1 && targetIndex === activeIndex
             const isFav = result.type === 'target' && state.usage.favoriteTargetIds.includes(result.id as TargetId)
             return (
-              <button
+              <div
                 key={result.id}
-                onClick={(event) => {
-                  if (result.type === 'target') {
-                    void activateTarget(result.id as TargetId, { manual: event.shiftKey })
-                  }
-                }}
                 onMouseEnter={() => targetIndex !== -1 && setActiveIndex(targetIndex)}
-                aria-selected={isActive}
                 className={cn(
-                  'group flex w-full items-center gap-2 rounded px-2 py-1.5 text-left transition-colors',
+                  'group flex w-full items-center gap-2 rounded pr-2 transition-colors',
                   result.type === 'target' ? 'hover:bg-zinc-800/80' : 'opacity-50',
                   isActive && 'bg-zinc-800',
                 )}
               >
-                <div className="min-w-0 flex-1">
+                <button
+                  onClick={(event) => {
+                    if (result.type === 'target') {
+                      void activateTarget(result.id as TargetId, { manual: event.shiftKey })
+                    }
+                  }}
+                  aria-selected={isActive}
+                  className="min-w-0 flex-1 px-2 py-1.5 text-left"
+                >
                   <div className="flex items-center gap-2">
                     <span className="truncate text-[13px] text-zinc-100">{result.label}</span>
                     <span className="shrink-0 text-[10px] text-zinc-400">{result.type === 'target' ? result.roleName : 'folder'}</span>
                   </div>
                   <p className="truncate text-[11px] text-zinc-500">{result.path}</p>
-                </div>
+                </button>
                 {result.type === 'target' && (
                   <button
-                    onClick={(e) => { e.stopPropagation(); toggleFavorite(result.id as TargetId) }}
+                    onClick={() => toggleFavorite(result.id as TargetId)}
+                    aria-label={isFav ? 'Unpin' : 'Pin'}
                     className={cn(
                       'shrink-0 text-[11px] opacity-0 transition group-hover:opacity-100',
                       isFav ? 'text-amber-400 opacity-100' : 'text-zinc-600 hover:text-zinc-400',
@@ -107,7 +110,7 @@ function SearchPanel() {
                     {isFav ? '★' : '☆'}
                   </button>
                 )}
-              </button>
+              </div>
             )
           })}
           {results.length === 0 ? (
@@ -159,7 +162,7 @@ function TargetRow({ targetId, showFolderColor }: { targetId: TargetId; showFold
           {isFavorite ? '★' : '☆'}
         </span>
         <span
-          onClick={(e) => { e.stopPropagation(); openEditorForNode(targetId) }}
+          onClick={(e) => { e.stopPropagation(); void openEditorForNode(targetId) }}
           className="rounded p-0.5 text-[11px] text-zinc-700 opacity-0 transition group-hover:opacity-100 hover:text-zinc-400"
         >
           ✎
@@ -194,7 +197,7 @@ function FolderTree({ folderId }: { folderId: FolderId }) {
           <span className="text-[10px] text-zinc-500">{children.length}</span>
         </button>
         <span
-          onClick={() => openEditorForNode(folder.id)}
+          onClick={() => { void openEditorForNode(folder.id) }}
           className="mr-1 cursor-pointer rounded p-0.5 text-[10px] text-zinc-600 opacity-0 transition group-hover:opacity-100 hover:text-zinc-400"
         >
           ✎
@@ -271,6 +274,21 @@ function BrowsePanel() {
 
 /* ── Shell ── */
 
+function StorageNotice() {
+  const backup = useAppStore((store) => store.backup)
+  const persistError = useAppStore((store) => store.persistError)
+  if (!backup && !persistError) return null
+
+  return (
+    <button
+      onClick={openOptionsPage}
+      className="block w-full border-b border-amber-900/50 bg-amber-950/30 px-3 py-1.5 text-left text-[11px] text-amber-200"
+    >
+      {persistError ?? 'Saved data could not be read and was backed up.'} Open Settings to review.
+    </button>
+  )
+}
+
 function Shell() {
   const initialize = useAppStore((store) => store.initialize)
   const hydrated = useAppStore((store) => store.hydrated)
@@ -289,6 +307,7 @@ function Shell() {
 
   return (
     <div className="min-h-[480px] bg-[#0c0c0e] pb-3">
+      <StorageNotice />
       <SearchPanel />
       <div className="divide-y divide-zinc-800/60">
         <FavoritesPanel />
