@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FocusEventHandler, type MouseEvent } from 'react'
-import { getFolderPath, getFolderPathLabel, getNodeChildren, isFolderId, searchCatalog } from '@/domain/catalog'
+import { getFolderPathLabel, getNodeChildren, isFolderId, searchCatalog } from '@/domain/catalog'
 import { useAppStore } from '@/popup/store'
 import { FolderIcon, Icon } from '@/shared/components'
 import { openEditorForNode, openOptionsPage } from '@/shared/navigation'
@@ -111,19 +111,19 @@ function FolderRow({ id, searching }: { id: FolderId; searching: boolean }) {
   const state = useAppStore((s) => s.state)
   const toggleFolderExpanded = useAppStore((s) => s.toggleFolderExpanded)
   const folder = state.catalog.foldersById[id]
-  const expanded = state.ui.expandedFolderIds.includes(id)
   const count = getNodeChildren(state, id).length
+  const expanded = count > 0 && state.ui.expandedFolderIds.includes(id)
 
   return (
     <>
       <button
         className="row-main flex items-center gap-1.5"
         onClick={() => searching ? void openEditorForNode(id) : toggleFolderExpanded(id)}
-        aria-expanded={searching ? undefined : expanded}
+        aria-expanded={searching || count === 0 ? undefined : expanded}
       >
-        {!searching && <Icon name="right" className={expanded ? 'rotate-90' : ''} size={14} />}
+        {!searching && <Icon name="right" className={cn(expanded && 'rotate-90', count === 0 && 'invisible')} size={14} />}
         <FolderIcon color={folder.color} />
-        {searching ? `Edit ${getFolderPath(state, id).join(' / ')}` : folder.name}
+        {searching ? `Edit ${getFolderPathLabel(state, id)}` : folder.name}
         <span className="ml-auto muted text-xs">{count}<span className="sr-only"> items</span></span>
       </button>
       {!searching && <EditButton id={id} name={folder.name} />}

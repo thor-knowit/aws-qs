@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import Options from '@/options/Options'
 import { useAppStore } from '@/popup/store'
@@ -50,7 +50,7 @@ describe('Options editors', () => {
     expect(screen.queryByText('Admin')).not.toBeInTheDocument()
     expect(screen.getByText('Beta Retail')).toBeVisible()
     expect(globalThis.location.hash).toBe('')
-    expect(screen.getByRole('status')).toHaveTextContent('Deleted folder “Acme Corp”.')
+    expect(await screen.findByText('Deleted folder “Acme Corp”.')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Manage your catalog' })).toHaveFocus()
   })
 
@@ -76,6 +76,67 @@ describe('Options editors', () => {
     const formatButton = within(panel).getAllByRole('button').find((button) => /^(hex|hsl|hsla)$/i.test(button.textContent ?? ''))!
     fireEvent.click(formatButton)
     expect(screen.queryByText('Changes saved.')).not.toBeInTheDocument()
+  })
+
+  function stubStorage(set: () => Promise<void>) {
+    let loaded = false
+    vi.stubGlobal('chrome', {
+      storage: { local: { get: async () => ({}), set: () => (loaded ? set() : Promise.resolve()) } },
+    })
+    return () => { loaded = true }
+  }
+
+  function withDialogs() {
+    const dialog = screen.getByRole('dialog', { hidden: true })
+    Object.assign(dialog, {
+      showModal: () => dialog.setAttribute('open', ''),
+      close: () => dialog.removeAttribute('open'),
+    })
+    return dialog
+  }
+
+  it('does not confirm a save when the draft changed before the write landed', async () => {
+    const pending: Array<() => void> = []
+    const finish = () => pending.splice(0).forEach((resolve) => resolve())
+    const startFailing = stubStorage(() => new Promise<void>((resolve) => { pending.push(resolve) }))
+    globalThis.history.replaceState(null, '', '/#edit=folder-acme-prod')
+    render(<Options />)
+    const save = await screen.findByRole('button', { name: 'Save changes' })
+    startFailing()
+    fireEvent.click(save)
+    await waitFor(() => expect(pending).toHaveLength(1))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Prod' } })
+    await act(async () => finish())
+    expect(screen.queryByText('Changes saved.')).not.toBeInTheDocument()
+  })
+
+  it('does not confirm a delete or switch defaults whose write failed while an identical error is showing', async () => {
+    const startFailing = stubStorage(() => Promise.reject(new Error('QUOTA_BYTES quota exceeded')))
+    globalThis.history.replaceState(null, '', '/#edit=target-acme-readonly')
+    render(<Options />)
+    const save = await screen.findByRole('button', { name: 'Save changes' })
+    startFailing()
+    fireEvent.click(save)
+    await screen.findByRole('alert')
+
+    const dialog = withDialogs()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete target' }))
+    await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm deletion' })))
+    expect(screen.queryByText(/Deleted target/)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Switch defaults/ }))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save switch behavior' })))
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText('Saved switch-role defaults.')).not.toBeInTheDocument()
+  })
+
+  it('shows the account id in filtered results when the alias is blank', async () => {
+    globalThis.history.replaceState(null, '', '/#edit=target-acme-admin')
+    render(<Options />)
+    fireEvent.change(await screen.findByLabelText('Account alias (optional)'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter catalog' }), { target: { value: 'AdministratorAccess' } })
+    expect(screen.getByText('123456789012 · Acme Corp / Production')).toBeInTheDocument()
   })
 
   it('never reports success for a write that failed, even after the error is dismissed', async () => {

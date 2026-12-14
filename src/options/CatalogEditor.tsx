@@ -12,7 +12,12 @@ import { validateDraft } from '@/shared/validation'
 type CatalogNode = FolderNode | TargetNode
 type OnSelect = (id: NodeId | null) => void
 /** Workspace-level status line; it survives editors remounting after create or delete. */
-export type Notify = (message: string | null) => void
+export interface StatusLine {
+  /** Show `message` once the latest write lands, unless the draft or view changes first. */
+  confirmAfterSave: (message: string) => void
+  /** Drop the message and any confirmation still waiting on a write. */
+  clear: () => void
+}
 
 function ParentFolder({ value, onChange, exclude }: {
   value: string | null
@@ -36,7 +41,7 @@ function ParentFolder({ value, onChange, exclude }: {
   )
 }
 
-function DangerZone({ node, onSelect, notify }: { node: CatalogNode; onSelect: OnSelect; notify: Notify }) {
+function DangerZone({ node, onSelect, status }: { node: CatalogNode; onSelect: OnSelect; status: StatusLine }) {
   const state = useAppStore((s) => s.state)
   const deleteFolder = useAppStore((s) => s.deleteFolder)
   const deleteTarget = useAppStore((s) => s.deleteTarget)
@@ -71,7 +76,7 @@ function DangerZone({ node, onSelect, notify }: { node: CatalogNode; onSelect: O
             dialog.current?.close()
             if (node.type === 'folder') deleteFolder(node.id)
             else deleteTarget(node.id)
-            notify(`Deleted ${node.type} “${name}”.`)
+            status.confirmAfterSave(`Deleted ${node.type} “${name}”.`)
             onSelect(node.parentId)
           }}>
             {hasChildren ? 'Delete folder and contents' : 'Confirm deletion'}
@@ -116,16 +121,15 @@ function OrderControls({ node }: { node: CatalogNode }) {
   )
 }
 
-function Editor({ kind, node, onSelect, onSave, notify, children }: {
+function Editor({ kind, node, onSelect, onSave, status, children }: {
   kind: CatalogNode['type']
   node?: CatalogNode
   onSelect: OnSelect
   onSave: () => string | null
-  notify: Notify
+  status: StatusLine
   children: ReactNode
 }) {
   const state = useAppStore((s) => s.state)
-  const whenSaved = useAppStore((s) => s.whenSaved)
   const parent = node?.parentId ? state.catalog.foldersById[node.parentId] : null
   return (
     <>
@@ -150,8 +154,7 @@ function Editor({ kind, node, onSelect, onSave, notify, children }: {
             requestAnimationFrame(() => form.querySelector<HTMLElement>('[aria-invalid=true]')?.focus())
             return
           }
-          // Only confirm once the write has landed; a failure surfaces through the storage alert instead.
-          whenSaved().then(() => notify(success), () => notify(null))
+          status.confirmAfterSave(success)
         }}>
           {children}
           <footer className="panel-actions">
@@ -160,17 +163,17 @@ function Editor({ kind, node, onSelect, onSave, notify, children }: {
           </footer>
         </form>
       </div>
-      {node && <DangerZone node={node} onSelect={onSelect} notify={notify} />}
+      {node && <DangerZone node={node} onSelect={onSelect} status={status} />}
     </>
   )
 }
 
 interface EditorProps {
   onSelect: OnSelect
-  notify: Notify
+  status: StatusLine
 }
 
-export function FolderEditor({ folder, onSelect, notify }: EditorProps & { folder?: FolderNode }) {
+export function FolderEditor({ folder, onSelect, status }: EditorProps & { folder?: FolderNode }) {
   const updateFolder = useAppStore((s) => s.updateFolder)
   const createFolder = useAppStore((s) => s.createFolder)
   const [draft, setDraft] = useState<FolderDraft>(folder ?? EMPTY_FOLDER_DRAFT)
@@ -178,7 +181,7 @@ export function FolderEditor({ folder, onSelect, notify }: EditorProps & { folde
 
   function update(patch: Partial<FolderDraft>) {
     setDraft({ ...draft, ...patch })
-    notify(null)
+    status.clear()
   }
 
   function save() {
@@ -194,7 +197,7 @@ export function FolderEditor({ folder, onSelect, notify }: EditorProps & { folde
   }
 
   return (
-    <Editor kind="folder" node={folder} onSave={save} onSelect={onSelect} notify={notify}>
+    <Editor kind="folder" node={folder} onSave={save} onSelect={onSelect} status={status}>
       <div className="panel-body grid gap-5">
         <TextField label="Name" value={draft.name} placeholder="Folder name" error={error}
           onChange={(e) => { update({ name: e.target.value }); setError(undefined) }} />
@@ -205,7 +208,7 @@ export function FolderEditor({ folder, onSelect, notify }: EditorProps & { folde
   )
 }
 
-export function TargetEditor({ target, onSelect, notify }: EditorProps & { target?: TargetNode }) {
+export function TargetEditor({ target, onSelect, status }: EditorProps & { target?: TargetNode }) {
   const updateTarget = useAppStore((s) => s.updateTarget)
   const createTarget = useAppStore((s) => s.createTarget)
   const [draft, setDraft] = useState<TargetDraft>(target ?? EMPTY_TARGET_DRAFT)
@@ -225,7 +228,7 @@ export function TargetEditor({ target, onSelect, notify }: EditorProps & { targe
 
   function update(patch: Partial<TargetDraft>) {
     setDraft({ ...draft, ...patch })
-    notify(null)
+    status.clear()
   }
 
   function field(key: Exclude<keyof TargetDraft, 'parentId'>, label: string, placeholder: string) {
@@ -239,7 +242,7 @@ export function TargetEditor({ target, onSelect, notify }: EditorProps & { targe
   }
 
   return (
-    <Editor kind="target" node={target} onSave={save} onSelect={onSelect} notify={notify}>
+    <Editor kind="target" node={target} onSave={save} onSelect={onSelect} status={status}>
       <div className="panel-body fields">
         {field('displayName', 'Display name', 'Admin')}
         {field('roleName', 'Role name', 'AdministratorAccess')}

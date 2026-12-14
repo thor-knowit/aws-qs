@@ -38,7 +38,7 @@ function TreeItem({ id, selectedId, onSelect, path }: Selection & { id: NodeId; 
             {target && <span className="tree-role">{target.roleName}</span>}
             {path && (
               <span className="block muted text-xs">
-                {target ? `${target.accountAlias ?? target.accountId} · ${path}` : path}
+                {target ? `${target.accountAlias || target.accountId} · ${path}` : path}
               </span>
             )}
           </span>

@@ -120,6 +120,14 @@ describe('App (popup)', () => {
     expect(screen.getByRole('status')).toBeEmptyDOMElement()
   })
 
+  it('does not present an empty folder as expandable', async () => {
+    render(<App />)
+    await screen.findByRole('textbox', { name: 'Search catalog' })
+    act(() => { useAppStore.getState().createFolder({ name: 'Empty', parentId: null }) })
+    const empty = screen.getByRole('button', { name: /^Empty/ })
+    expect(empty).not.toHaveAttribute('aria-expanded')
+  })
+
   it('moves between rows with the arrow keys once focus has left the search field', async () => {
     render(<App />)
     const input = await screen.findByRole('textbox', { name: 'Search catalog' })

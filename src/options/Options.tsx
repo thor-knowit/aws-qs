@@ -4,7 +4,7 @@ import { useAppStore } from '@/popup/store'
 import { ActionButton, Icon } from '@/shared/components'
 import type { NodeId } from '@/shared/types'
 import Sidebar from './Sidebar'
-import { FolderEditor, TargetEditor, type Notify } from './CatalogEditor'
+import { FolderEditor, TargetEditor, type StatusLine } from './CatalogEditor'
 
 function ImportExportPanel({ initialBuffer = '' }: { initialBuffer?: string }) {
   const exportState = useAppStore((s) => s.exportState)
@@ -17,7 +17,7 @@ function ImportExportPanel({ initialBuffer = '' }: { initialBuffer?: string }) {
     <section className="panel">
       <header className="panel-heading">
         <div>
-          <h2>Import / Export</h2>
+          <h2 tabIndex={-1} data-focus-heading>Import / Export</h2>
           <p>Export a JSON backup or paste one below. Importing replaces your current catalog.</p>
         </div>
       </header>
@@ -53,26 +53,26 @@ function ImportExportPanel({ initialBuffer = '' }: { initialBuffer?: string }) {
   )
 }
 
-function SwitchRolePreferencesPanel() {
+function SwitchRolePreferencesPanel({ status }: { status: StatusLine }) {
   const state = useAppStore((s) => s.state)
   const updateSwitchRolePreferences = useAppStore((s) => s.updateSwitchRolePreferences)
-  const persistError = useAppStore((s) => s.persistError)
   const [autoSubmit, setAutoSubmit] = useState(state.preferences.switchRole.autoSubmit)
-  const [saved, setSaved] = useState(false)
   return (
     <section className="panel">
-      <header className="panel-heading"><h2>Switch defaults</h2></header>
+      <header className="panel-heading"><h2 tabIndex={-1} data-focus-heading>Switch defaults</h2></header>
       <div className="panel-body">
         <label className="flex items-center gap-2 font-semibold">
           <input type="checkbox" className="size-4" checked={autoSubmit}
-            onChange={(event) => { setAutoSubmit(event.target.checked); setSaved(false) }} />
+            onChange={(event) => { setAutoSubmit(event.target.checked); status.clear() }} />
           Auto-submit Switch Role
         </label>
         <p className="muted mt-2 ml-6">Submit the AWS form automatically. Hold Shift when selecting a target to review it manually. Set the source session on each target.</p>
       </div>
       <footer className="panel-actions">
-        <span role="status" className="saved mr-auto">{saved && !persistError && 'Saved switch-role defaults.'}</span>
-        <ActionButton className="primary" onClick={() => { updateSwitchRolePreferences({ autoSubmit }); setSaved(true) }}>
+        <ActionButton className="primary ml-auto" onClick={() => {
+          updateSwitchRolePreferences({ autoSubmit })
+          status.confirmAfterSave('Saved switch-role defaults.')
+        }}>
           Save switch behavior
         </ActionButton>
       </footer>
@@ -122,16 +122,33 @@ function Workspace() {
   const folder = id ? catalog.foldersById[id] : undefined
   const target = id ? catalog.targetsById[id] : undefined
   const persistError = useAppStore((s) => s.persistError)
-  const [status, setStatus] = useState<string | null>(null)
+  const whenSaved = useAppStore((s) => s.whenSaved)
+  const [message, setMessage] = useState<string | null>(null)
   const [focusRequest, setFocusRequest] = useState(0)
   const main = useRef<HTMLElement>(null)
-  const notify: Notify = setStatus
+  // Bumped by every edit, navigation and new confirmation, so a write that lands late cannot
+  // confirm a draft or view the user has already moved on from.
+  const generation = useRef(0)
+  const status: StatusLine = {
+    clear() {
+      generation.current += 1
+      setMessage(null)
+    },
+    confirmAfterSave(next) {
+      const request = (generation.current += 1)
+      setMessage(null)
+      whenSaved().then(
+        () => { if (request === generation.current) setMessage(next) },
+        () => { if (request === generation.current) setMessage(null) },
+      )
+    },
+  }
 
   // A failed write retracts any success message, so dismissing the error cannot bring it back.
   const [seenError, setSeenError] = useState(persistError)
   if (persistError !== seenError) {
     setSeenError(persistError)
-    if (persistError) setStatus(null)
+    if (persistError) setMessage(null)
   }
 
   // After explicit navigation, move focus to the new panel so keyboard users land on what they opened.
@@ -141,6 +158,8 @@ function Workspace() {
 
   useEffect(() => {
     function onHashChange() {
+      generation.current += 1
+      setMessage(null)
       setView({ kind: 'edit', id: hashId() ?? null })
     }
     globalThis.addEventListener('hashchange', onHashChange)
@@ -150,7 +169,7 @@ function Workspace() {
   function navigate(next: View, keepStatus = false) {
     setView(next)
     setFocusRequest((n) => n + 1)
-    if (!keepStatus) setStatus(null)
+    if (!keepStatus) status.clear()
     const hash = next.kind === 'edit' && next.id ? `#edit=${next.id}` : ''
     globalThis.history.replaceState(null, '', globalThis.location.pathname + globalThis.location.search + hash)
   }
@@ -182,12 +201,12 @@ function Workspace() {
       <div className="workspace container-width">
         <Sidebar selectedId={id} onSelect={select} onNew={(kind) => navigate({ kind: kind === 'folder' ? 'new-folder' : 'new-target' })} />
         <main ref={main}>
-          <p role="status" className={status ? 'status-line' : 'sr-only'}>{status}</p>
+          <p role="status" className={message ? 'status-line' : 'sr-only'}>{message}</p>
           <StorageAlerts onRecover={(buffer) => navigate({ kind: 'transfer', buffer })} />
-          {(folder || view.kind === 'new-folder') && <FolderEditor key={id} folder={folder} onSelect={selectAfterChange} notify={notify} />}
-          {(target || view.kind === 'new-target') && <TargetEditor key={id} target={target} onSelect={selectAfterChange} notify={notify} />}
+          {(folder || view.kind === 'new-folder') && <FolderEditor key={id} folder={folder} onSelect={selectAfterChange} status={status} />}
+          {(target || view.kind === 'new-target') && <TargetEditor key={id} target={target} onSelect={selectAfterChange} status={status} />}
           {view.kind === 'transfer' && <ImportExportPanel key={view.buffer} initialBuffer={view.buffer} />}
-          {view.kind === 'defaults' && <SwitchRolePreferencesPanel />}
+          {view.kind === 'defaults' && <SwitchRolePreferencesPanel status={status} />}
           {view.kind === 'edit' && !folder && !target && (
             <section className="panel grid justify-items-center text-center gap-3 px-5 py-16">
               <Icon name="catalog" size={32} className="muted" />
