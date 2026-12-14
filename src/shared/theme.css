@@ -1,3 +1,4 @@
+@layer base {
 :root {
   color-scheme: light dark;
   --canvas: light-dark(#f4f6f9, #101319);
@@ -21,7 +22,9 @@
   scrollbar-color: var(--edge) transparent;
   scrollbar-width: thin;
 }
+}
 
+@layer components {
 body { font: 14px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
 button:enabled, select { cursor: pointer; }
 button:disabled { opacity: .48; }
@@ -49,3 +52,4 @@ button:disabled { opacity: .48; }
 }
 .icon-button:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); }
 .selected { background: var(--selection); box-shadow: inset 3px 0 var(--marker); }
+}

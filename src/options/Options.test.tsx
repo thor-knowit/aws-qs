@@ -1,11 +1,12 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import Options from '@/options/Options'
 import { useAppStore } from '@/popup/store'
 
 describe('Options editors', () => {
   afterEach(() => {
     cleanup()
+    vi.unstubAllGlobals()
     useAppStore.setState(useAppStore.getInitialState())
     globalThis.history.replaceState(null, '', '/')
   })
@@ -49,6 +50,56 @@ describe('Options editors', () => {
     expect(screen.queryByText('Admin')).not.toBeInTheDocument()
     expect(screen.getByText('Beta Retail')).toBeVisible()
     expect(globalThis.location.hash).toBe('')
+    expect(screen.getByRole('status')).toHaveTextContent('Deleted folder “Acme Corp”.')
+    expect(screen.getByRole('heading', { name: 'Manage your catalog' })).toHaveFocus()
+  })
+
+  it('confirms a created target and focuses its editor', async () => {
+    render(<Options />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Target' }))
+    fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Billing' } })
+    fireEvent.change(screen.getByLabelText('Role name'), { target: { value: 'BillingRead' } })
+    fireEvent.change(screen.getByLabelText('Account ID'), { target: { value: '111122223333' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create target' }))
+
+    expect(await screen.findByText('Created target “Billing”.')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Edit target' })).toHaveFocus())
+  })
+
+  it('clears the saved message when the draft changes, including the color format button', async () => {
+    globalThis.history.replaceState(null, '', '/#edit=folder-acme-prod')
+    render(<Options />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText('Changes saved.')).toBeInTheDocument()
+
+    const panel = screen.getByRole('heading', { name: 'Edit folder' }).closest('.panel') as HTMLElement
+    const formatButton = within(panel).getAllByRole('button').find((button) => /^(hex|hsl|hsla)$/i.test(button.textContent ?? ''))!
+    fireEvent.click(formatButton)
+    expect(screen.queryByText('Changes saved.')).not.toBeInTheDocument()
+  })
+
+  it('never reports success for a write that failed, even after the error is dismissed', async () => {
+    let loaded = false
+    vi.stubGlobal('chrome', {
+      storage: {
+        local: {
+          get: async () => ({}),
+          set: async () => {
+            if (loaded) throw new Error('QUOTA_BYTES quota exceeded')
+          },
+        },
+      },
+    })
+    globalThis.history.replaceState(null, '', '/#edit=folder-acme-prod')
+    render(<Options />)
+    const save = await screen.findByRole('button', { name: 'Save changes' })
+    loaded = true
+    fireEvent.click(save)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('QUOTA_BYTES quota exceeded')
+    fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText('Changes saved.')).not.toBeInTheDocument()
   })
 
   it('links validation errors to the field and moves the target on save', async () => {
@@ -64,7 +115,7 @@ describe('Options editors', () => {
     expect(account).toBeValid()
     fireEvent.change(screen.getByLabelText('Parent folder'), { target: { value: 'folder-acme-stage' } })
     fireEvent.click(save)
-    expect(screen.getByRole('status')).toHaveTextContent('Changes saved')
+    expect(await screen.findByText('Changes saved.')).toBeInTheDocument()
     expect(useAppStore.getState().state.catalog.targetsById['target-acme-admin'].parentId).toBe('folder-acme-stage')
   })
 

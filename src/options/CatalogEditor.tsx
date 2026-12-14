@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react'
-import { getFolderPath, getNodeChildren } from '@/domain/catalog'
+import { getFolderPathLabel, getNodeChildren } from '@/domain/catalog'
 import { isSelfOrDescendant } from '@/domain/integrity'
 import { folderDraftSchema, targetDraftSchema } from '@/domain/schema'
 import { useAppStore } from '@/popup/store'
@@ -11,6 +11,8 @@ import { validateDraft } from '@/shared/validation'
 
 type CatalogNode = FolderNode | TargetNode
 type OnSelect = (id: NodeId | null) => void
+/** Workspace-level status line; it survives editors remounting after create or delete. */
+export type Notify = (message: string | null) => void
 
 function ParentFolder({ value, onChange, exclude }: {
   value: string | null
@@ -20,7 +22,7 @@ function ParentFolder({ value, onChange, exclude }: {
   const state = useAppStore((s) => s.state)
   const folders = Object.values(state.catalog.foldersById)
     .filter(({ id }) => !exclude || !isSelfOrDescendant(state.catalog, exclude, id))
-    .map(({ id }) => ({ id, path: getFolderPath(state, id).join(' / ') }))
+    .map(({ id }) => ({ id, path: getFolderPathLabel(state, id) }))
     .sort((a, b) => a.path.localeCompare(b.path))
 
   return (
@@ -34,11 +36,12 @@ function ParentFolder({ value, onChange, exclude }: {
   )
 }
 
-function DangerZone({ node, onSelect }: { node: CatalogNode; onSelect: OnSelect }) {
+function DangerZone({ node, onSelect, notify }: { node: CatalogNode; onSelect: OnSelect; notify: Notify }) {
   const state = useAppStore((s) => s.state)
   const deleteFolder = useAppStore((s) => s.deleteFolder)
   const deleteTarget = useAppStore((s) => s.deleteTarget)
   const dialog = useRef<HTMLDialogElement>(null)
+  const cancel = useRef<HTMLButtonElement>(null)
   const name = node.type === 'folder' ? node.name : node.displayName
   const hasChildren = node.type === 'folder' && getNodeChildren(state, node.id).length > 0
   const description = hasChildren
@@ -46,30 +49,36 @@ function DangerZone({ node, onSelect }: { node: CatalogNode; onSelect: OnSelect 
     : `This permanently removes the ${node.type} from your catalog.`
 
   return (
-    <section className="danger-zone">
-      <div>
-        <h3 className="font-semibold">Danger zone</h3>
-        <p>{description}</p>
-      </div>
-      <ActionButton className="destructive" onClick={() => dialog.current?.showModal()}>
-        <Icon name="trash" />Delete {node.type}
-      </ActionButton>
+    <>
+      <section className="danger-zone">
+        <div>
+          <h3>Danger zone</h3>
+          <p>{description}</p>
+        </div>
+        <ActionButton className="destructive" onClick={() => {
+          dialog.current?.showModal()
+          cancel.current?.focus()
+        }}>
+          <Icon name="trash" />Delete {node.type}
+        </ActionButton>
+      </section>
       <dialog ref={dialog} aria-labelledby="confirm-title" aria-describedby="confirm-detail">
         <h2 id="confirm-title">Delete “{name}”?</h2>
         <p id="confirm-detail" className="my-4">{description} This can’t be undone.</p>
         <div className="flex flex-wrap justify-end gap-2">
-          <ActionButton autoFocus onClick={() => dialog.current?.close()}>Cancel</ActionButton>
+          <ActionButton ref={cancel} onClick={() => dialog.current?.close()}>Cancel</ActionButton>
           <ActionButton className="destructive" onClick={() => {
             dialog.current?.close()
             if (node.type === 'folder') deleteFolder(node.id)
             else deleteTarget(node.id)
+            notify(`Deleted ${node.type} “${name}”.`)
             onSelect(node.parentId)
           }}>
             {hasChildren ? 'Delete folder and contents' : 'Confirm deletion'}
           </ActionButton>
         </div>
       </dialog>
-    </section>
+    </>
   )
 }
 
@@ -107,80 +116,96 @@ function OrderControls({ node }: { node: CatalogNode }) {
   )
 }
 
-function Editor({ kind, node, onSelect, onSave, children }: {
+function Editor({ kind, node, onSelect, onSave, notify, children }: {
   kind: CatalogNode['type']
   node?: CatalogNode
   onSelect: OnSelect
-  onSave: () => boolean
+  onSave: () => string | null
+  notify: Notify
   children: ReactNode
 }) {
   const state = useAppStore((s) => s.state)
-  const persistError = useAppStore((s) => s.persistError)
-  const [saved, setSaved] = useState(false)
+  const whenSaved = useAppStore((s) => s.whenSaved)
   const parent = node?.parentId ? state.catalog.foldersById[node.parentId] : null
   return (
     <>
       <div className="panel">
         <header className="panel-heading">
           <div>
-            <h2>{node ? 'Edit' : 'New'} {kind}</h2>
+            <h2 tabIndex={-1} data-focus-heading>{node ? 'Edit' : 'New'} {kind}</h2>
             {node && (
               <p className="flex items-center gap-1.5">
                 <FolderIcon color={parent?.color} size={15} />
-                {getFolderPath(state, node.parentId).join(' / ') || 'Root'}
+                {getFolderPathLabel(state, node.parentId)}
               </p>
             )}
           </div>
           {node?.type === 'target' && <TargetActions target={node} />}
         </header>
-        <form noValidate onChange={() => setSaved(false)} onSubmit={(event) => {
+        <form noValidate onSubmit={(event) => {
           event.preventDefault()
           const form = event.currentTarget
-          const valid = onSave()
-          setSaved(valid)
-          if (!valid) requestAnimationFrame(() => form.querySelector<HTMLElement>('[aria-invalid=true]')?.focus())
+          const success = onSave()
+          if (!success) {
+            requestAnimationFrame(() => form.querySelector<HTMLElement>('[aria-invalid=true]')?.focus())
+            return
+          }
+          // Only confirm once the write has landed; a failure surfaces through the storage alert instead.
+          whenSaved().then(() => notify(success), () => notify(null))
         }}>
           {children}
           <footer className="panel-actions">
             {node && <OrderControls node={node} />}
-            <span className="ml-auto saved" role="status">{saved && !persistError && 'Changes saved'}</span>
-            <ActionButton type="submit" className="primary">{node ? 'Save changes' : `Create ${kind}`}</ActionButton>
+            <ActionButton type="submit" className="primary ml-auto">{node ? 'Save changes' : `Create ${kind}`}</ActionButton>
           </footer>
         </form>
       </div>
-      {node && <DangerZone node={node} onSelect={onSelect} />}
+      {node && <DangerZone node={node} onSelect={onSelect} notify={notify} />}
     </>
   )
 }
 
-export function FolderEditor({ folder, onSelect }: { folder?: FolderNode; onSelect: OnSelect }) {
+interface EditorProps {
+  onSelect: OnSelect
+  notify: Notify
+}
+
+export function FolderEditor({ folder, onSelect, notify }: EditorProps & { folder?: FolderNode }) {
   const updateFolder = useAppStore((s) => s.updateFolder)
   const createFolder = useAppStore((s) => s.createFolder)
   const [draft, setDraft] = useState<FolderDraft>(folder ?? EMPTY_FOLDER_DRAFT)
   const [error, setError] = useState<string>()
 
+  function update(patch: Partial<FolderDraft>) {
+    setDraft({ ...draft, ...patch })
+    notify(null)
+  }
+
   function save() {
     const errors = validateDraft(folderDraftSchema, draft)
     setError(errors.name)
-    if (errors.name) return false
-    if (folder) updateFolder(folder.id, draft)
-    else onSelect(createFolder(draft))
-    return true
+    if (errors.name) return null
+    if (folder) {
+      updateFolder(folder.id, draft)
+      return 'Changes saved.'
+    }
+    onSelect(createFolder(draft))
+    return `Created folder “${draft.name.trim()}”.`
   }
 
   return (
-    <Editor kind="folder" node={folder} onSave={save} onSelect={onSelect}>
+    <Editor kind="folder" node={folder} onSave={save} onSelect={onSelect} notify={notify}>
       <div className="panel-body grid gap-5">
         <TextField label="Name" value={draft.name} placeholder="Folder name" error={error}
-          onChange={(e) => { setDraft({ ...draft, name: e.target.value }); setError(undefined) }} />
-        <ParentFolder exclude={folder?.id} value={draft.parentId} onChange={(parentId) => setDraft({ ...draft, parentId })} />
-        <ColorField value={draft.color ?? ''} onChange={(color) => setDraft({ ...draft, color })} />
+          onChange={(e) => { update({ name: e.target.value }); setError(undefined) }} />
+        <ParentFolder exclude={folder?.id} value={draft.parentId} onChange={(parentId) => update({ parentId })} />
+        <ColorField value={draft.color ?? ''} onChange={(color) => update({ color })} />
       </div>
     </Editor>
   )
 }
 
-export function TargetEditor({ target, onSelect }: { target?: TargetNode; onSelect: OnSelect }) {
+export function TargetEditor({ target, onSelect, notify }: EditorProps & { target?: TargetNode }) {
   const updateTarget = useAppStore((s) => s.updateTarget)
   const createTarget = useAppStore((s) => s.createTarget)
   const [draft, setDraft] = useState<TargetDraft>(target ?? EMPTY_TARGET_DRAFT)
@@ -189,31 +214,39 @@ export function TargetEditor({ target, onSelect }: { target?: TargetNode; onSele
   function save() {
     const errors = validateDraft(targetDraftSchema, draft)
     setErrors(errors)
-    if (Object.keys(errors).length) return false
-    if (target) updateTarget(target.id, draft)
-    else onSelect(createTarget(draft))
-    return true
+    if (Object.keys(errors).length) return null
+    if (target) {
+      updateTarget(target.id, draft)
+      return 'Changes saved.'
+    }
+    onSelect(createTarget(draft))
+    return `Created target “${draft.displayName.trim()}”.`
+  }
+
+  function update(patch: Partial<TargetDraft>) {
+    setDraft({ ...draft, ...patch })
+    notify(null)
   }
 
   function field(key: Exclude<keyof TargetDraft, 'parentId'>, label: string, placeholder: string) {
     return (
       <TextField label={label} placeholder={placeholder} value={draft[key] ?? ''} error={errors[key]}
         onChange={(event) => {
-          setDraft({ ...draft, [key]: event.target.value })
+          update({ [key]: event.target.value })
           setErrors({ ...errors, [key]: '' })
         }} />
     )
   }
 
   return (
-    <Editor kind="target" node={target} onSave={save} onSelect={onSelect}>
+    <Editor kind="target" node={target} onSave={save} onSelect={onSelect} notify={notify}>
       <div className="panel-body fields">
         {field('displayName', 'Display name', 'Admin')}
         {field('roleName', 'Role name', 'AdministratorAccess')}
         {field('accountId', 'Account ID', '123456789012 or alias')}
         {field('accountAlias', 'Account alias (optional)', 'customer-prod')}
         {field('destinationPath', 'Destination path (optional)', '/console/home')}
-        <ParentFolder value={draft.parentId} onChange={(parentId) => setDraft({ ...draft, parentId })} />
+        <ParentFolder value={draft.parentId} onChange={(parentId) => update({ parentId })} />
       </div>
       <section className="panel-body source">
         <h3>Source session <span className="muted font-normal">(optional)</span></h3>

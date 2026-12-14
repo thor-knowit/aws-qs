@@ -1,7 +1,12 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '@/App'
 import { useAppStore } from '@/popup/store'
+
+/** The row Enter would launch from the search field. */
+const active = () => document.querySelector('[data-active] .row-main') as HTMLElement
+/** The row drawn as highlighted. */
+const highlighted = () => document.querySelector('.result.selected .row-main') as HTMLElement
 
 describe('App (popup)', () => {
   afterEach(() => {
@@ -51,15 +56,15 @@ describe('App (popup)', () => {
     render(<App />)
     const input = await screen.findByRole('textbox', { name: 'Search catalog' })
     fireEvent.change(input, { target: { value: 'production' } })
-    const active = () => screen.getByRole('button', { current: true })
     expect(active()).toHaveTextContent('AdministratorAccess')
     fireEvent.mouseMove(screen.getByText('Read Only'))
-    expect(active()).toHaveTextContent('ReadOnlyAccess')
+    expect(active()).toHaveTextContent('AdministratorAccess')
     fireEvent.keyDown(input, { key: 'ArrowUp' })
     expect(active()).toHaveTextContent('AdministratorAccess')
     fireEvent.keyDown(input, { key: 'ArrowDown' })
     fireEvent.keyDown(input, { key: 'ArrowDown' })
     expect(active()).toHaveTextContent('ReadOnlyAccess')
+    expect(highlighted()).toBe(active())
     expect(input).toHaveFocus()
     fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
     expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -88,7 +93,7 @@ describe('App (popup)', () => {
     fireEvent.change(input, { target: { value: 'acme-stage' } })
     act(() => { useAppStore.setState({ state: earlier }) })
     expect(input).toHaveValue('acme-stage')
-    expect(screen.getByRole('button', { current: true })).toHaveTextContent('PowerUserAccess')
+    expect(active()).toHaveTextContent('PowerUserAccess')
   })
 
   it('navigates quick access without a query and lets the user unpin without launching', async () => {
@@ -97,10 +102,33 @@ describe('App (popup)', () => {
     render(<App />)
     const input = await screen.findByRole('textbox', { name: 'Search catalog' })
     fireEvent.keyDown(input, { key: 'ArrowDown' })
-    expect(screen.getByRole('button', { current: true })).toHaveTextContent('Support')
+    expect(active()).toHaveTextContent('Support')
     const pinned = screen.getByText('Pinned').closest('section')!
     fireEvent.click(within(pinned).getByRole('button', { name: 'Unpin Support' }))
     expect(within(pinned).queryByText('Support')).not.toBeInTheDocument()
     expect(launch).not.toHaveBeenCalled()
+    await waitFor(() => expect(input).toHaveFocus())
+  })
+
+  it('highlights the focused row, not the hovered one, and does not announce hover', async () => {
+    render(<App />)
+    await screen.findByRole('textbox', { name: 'Search catalog' })
+    const admin = screen.getAllByRole('button', { name: /Switch to Admin/ })[0]
+    act(() => admin.focus())
+    fireEvent.mouseMove(screen.getAllByText('Support')[0])
+    expect(highlighted()).toBe(admin)
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+  })
+
+  it('moves between rows with the arrow keys once focus has left the search field', async () => {
+    render(<App />)
+    const input = await screen.findByRole('textbox', { name: 'Search catalog' })
+    const rows = Array.from(document.querySelectorAll<HTMLElement>('.row-main'))
+    act(() => rows[0].focus())
+    fireEvent.keyDown(rows[0], { key: 'ArrowDown' })
+    expect(rows[1]).toHaveFocus()
+    fireEvent.keyDown(rows[1], { key: 'ArrowUp' })
+    fireEvent.keyDown(rows[0], { key: 'ArrowUp' })
+    expect(input).toHaveFocus()
   })
 })

@@ -45,6 +45,8 @@ interface AppStore {
   initialize: () => Promise<void>
   discardBackup: () => Promise<void>
   dismissPersistError: () => void
+  /** Resolves once the latest change is written; rejects if that write failed. */
+  whenSaved: () => Promise<void>
   setSearchQuery: (query: string) => void
   toggleFolderExpanded: (folderId: FolderId) => void
   toggleFavorite: (targetId: TargetId) => void
@@ -67,6 +69,7 @@ type SetStore = (partial: Partial<AppStore>) => void
 
 // Writes are chained so they reach storage in commit order.
 let writeQueue: Promise<void> = Promise.resolve()
+let lastWrite: Promise<void> = Promise.resolve()
 // Snapshots this context wrote, so their storage.onChanged echoes are not re-applied over newer local state.
 const pendingEchoes: string[] = []
 let subscribedToStorage = false
@@ -81,6 +84,7 @@ function persist(set: SetStore, state: AppStorageState): Promise<void> {
   if (pendingEchoes.length > 50) pendingEchoes.shift()
 
   const write = writeQueue.then(() => saveAppState(state))
+  lastWrite = write
   writeQueue = write.then(
     () => set({ persistError: null }),
     (error: unknown) => {
@@ -141,6 +145,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
   dismissPersistError() {
     set({ persistError: null })
+  },
+  whenSaved() {
+    return lastWrite
   },
   setSearchQuery(query) {
     const next = setSearchQuery(get().state, query)

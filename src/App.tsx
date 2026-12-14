@@ -1,5 +1,5 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { getFolderPath, getNodeChildren, isFolderId, searchCatalog } from '@/domain/catalog'
+import { useEffect, useMemo, useRef, useState, type FocusEventHandler, type MouseEvent } from 'react'
+import { getFolderPath, getFolderPathLabel, getNodeChildren, isFolderId, searchCatalog } from '@/domain/catalog'
 import { useAppStore } from '@/popup/store'
 import { FolderIcon, Icon } from '@/shared/components'
 import { openEditorForNode, openOptionsPage } from '@/shared/navigation'
@@ -50,49 +50,64 @@ function targetLabel(target: TargetNode, path: string) {
   return [target.displayName, target.roleName, target.accountAlias, target.accountId, path].filter(Boolean).join(', ')
 }
 
-const TargetRow = memo(function TargetRow({ target, inTree, active }: { target: TargetNode; inTree: boolean; active: boolean }) {
+/** Pinning moves a row between sections; if its button vanished, keep keyboard focus in the popup. */
+function keepFocusAfter(event: MouseEvent<HTMLButtonElement>, action: () => void) {
+  const button = event.currentTarget
+  action()
+  requestAnimationFrame(() => {
+    if (!button.isConnected) document.querySelector<HTMLInputElement>('.search-box input')?.focus()
+  })
+}
+
+function TargetRow({ target, inTree, onFocus, onBlur }: {
+  target: TargetNode
+  inTree: boolean
+  onFocus: FocusEventHandler
+  onBlur: FocusEventHandler
+}) {
   const state = useAppStore((s) => s.state)
   const activateTarget = useAppStore((s) => s.activateTarget)
   const toggleFavorite = useAppStore((s) => s.toggleFavorite)
   const pinned = state.usage.favoriteTargetIds.includes(target.id)
   const folder = target.parentId && state.catalog.foldersById[target.parentId]
-  const path = getFolderPath(state, target.parentId).join(' / ') || 'Root'
+  const path = getFolderPathLabel(state, target.parentId)
   const pin = pinned ? 'Unpin' : 'Pin'
 
   return (
     <>
       <button
         className="row-main"
-        aria-current={active || undefined}
         aria-label={`Switch to ${targetLabel(target, path)}`}
         onClick={(event) => void activateTarget(target.id, { manual: event.shiftKey })}
+        onFocus={onFocus}
+        onBlur={onBlur}
         title={`${path} / ${target.displayName} · ${target.roleName} · ${target.accountId}\nHold Shift to switch manually.`}
       >
-        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="row-title">
           <strong>{target.displayName}</strong>
           <span className="role-name">{target.roleName}</span>
         </span>
         <span className="account">
           {target.accountAlias && <span>{target.accountAlias}</span>}
-          <span>{target.accountId}</span>
+          <span className="account-id">{target.accountId}</span>
+          {!inTree && (
+            <span className="path">
+              <FolderIcon color={folder ? folder.color : undefined} size={12} />
+              <span>{path}</span>
+            </span>
+          )}
         </span>
-        {!inTree && (
-          <span className="path">
-            <FolderIcon color={folder ? folder.color : undefined} size={13} />
-            {path}
-          </span>
-        )}
       </button>
-      <button className="icon-button" onClick={() => toggleFavorite(target.id)}
+      <button className="icon-button" onClick={(event) => keepFocusAfter(event, () => toggleFavorite(target.id))}
         aria-label={`${pin} ${target.displayName}`} title={pin}>
         <Icon name="star" className={pinned ? 'starred' : ''} />
       </button>
       <EditButton id={target.id} name={target.displayName} />
     </>
   )
-})
+}
 
-const FolderRow = memo(function FolderRow({ id, searching }: { id: FolderId; searching: boolean }) {
+function FolderRow({ id, searching }: { id: FolderId; searching: boolean }) {
   const state = useAppStore((s) => s.state)
   const toggleFolderExpanded = useAppStore((s) => s.toggleFolderExpanded)
   const folder = state.catalog.foldersById[id]
@@ -114,7 +129,7 @@ const FolderRow = memo(function FolderRow({ id, searching }: { id: FolderId; sea
       {!searching && <EditButton id={id} name={folder.name} />}
     </>
   )
-})
+}
 
 function Launcher() {
   const state = useAppStore((s) => s.state)
@@ -129,15 +144,20 @@ function Launcher() {
   const targets = useMemo(() => sections.flatMap(({ title, rows }) =>
     rows.filter(({ id }) => state.catalog.targetsById[id]).map(({ id }) => ({ id, key: title + id })),
   ), [sections, state.catalog.targetsById])
-  const [selection, setSelection] = useState<{ key: string; scroll: boolean } | null>(null)
+  // The selection only follows the keyboard (arrows in search, or focusing a row); hover is purely visual,
+  // so the highlighted row is always the one Enter launches.
+  const [selection, setSelection] = useState<{ key: string; via: 'keyboard' | 'focus' } | null>(null)
+  const [searchFocused, setSearchFocused] = useState(true)
+  const [focusedKey, setFocusedKey] = useState<string | null>(null)
   const activeIndex = Math.max(0, targets.findIndex(({ key }) => key === selection?.key))
   const active = targets[activeIndex]
+  const highlightedKey = searchFocused ? active?.key : focusedKey
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!selection) list.current?.scrollTo?.(0, 0)
-    else if (selection.scroll) list.current?.querySelector('[aria-current]')?.scrollIntoView?.({ block: 'nearest' })
+    else if (selection.via === 'keyboard') list.current?.querySelector('[data-active]')?.scrollIntoView?.({ block: 'nearest' })
   }, [selection, query])
 
   function changeQuery(value: string) {
@@ -167,6 +187,8 @@ function Launcher() {
             autoComplete="off"
             spellCheck={false}
             onChange={(event) => changeQuery(event.target.value)}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return
               if (event.key === 'Escape' && query) {
@@ -175,7 +197,7 @@ function Launcher() {
               } else if (active && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
                 event.preventDefault()
                 const step = event.key === 'ArrowDown' ? 1 : -1
-                setSelection({ key: targets[activeIndex + step]?.key ?? active.key, scroll: true })
+                setSelection({ key: targets[activeIndex + step]?.key ?? active.key, via: 'keyboard' })
               } else if (event.key === 'Enter' && active) {
                 event.preventDefault()
                 void activateTarget(active.id, { manual: event.shiftKey })
@@ -188,7 +210,16 @@ function Launcher() {
           <Icon name="settings" size={21} />
         </button>
       </header>
-      <div className="results" ref={list}>
+      <div className="results" ref={list} onKeyDown={(event) => {
+        // Arrow keys move between rows when focus is on a row rather than in the search field.
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+        const rows = Array.from(list.current?.querySelectorAll<HTMLElement>('.row-main') ?? [])
+        const index = rows.indexOf(document.activeElement as HTMLElement)
+        if (index === -1) return
+        event.preventDefault()
+        if (event.key === 'ArrowUp' && index === 0) input.current?.focus()
+        else rows[index + (event.key === 'ArrowDown' ? 1 : -1)]?.focus()
+      }}>
         {sections.map(({ title, icon, rows }) => rows.length > 0 && (
           <section key={title}>
             <h2 className="eyebrow"><Icon name={icon} size={14} />{title} {title !== 'Catalog' && <span>{rows.length}</span>}</h2>
@@ -196,14 +227,19 @@ function Launcher() {
               const target = state.catalog.targetsById[id]
               if (!target && !isFolderId(state, id)) return null
               const key = title + id
-              const selected = active?.key === key
-              const highlight = target && !selected ? () => setSelection({ key, scroll: false }) : undefined
               return (
-                <div key={id} className={cn('result', selected && 'selected')}
-                  onMouseMove={highlight} onFocus={highlight}
+                <div key={id} className={cn('result', highlightedKey === key && 'selected')}
+                  data-active={active?.key === key || undefined}
                   style={{ marginLeft: Math.min(depth ?? 0, 6) * 13 }}>
                   {target
-                    ? <TargetRow target={target} inTree={depth !== undefined} active={selected} />
+                    ? (
+                      <TargetRow
+                        target={target}
+                        inTree={depth !== undefined}
+                        onFocus={() => { setFocusedKey(key); setSelection({ key, via: 'focus' }) }}
+                        onBlur={() => setFocusedKey((current) => (current === key ? null : current))}
+                      />
+                    )
                     : <FolderRow id={id} searching={searching} />}
                 </div>
               )
@@ -221,7 +257,7 @@ function Launcher() {
         )}
       </div>
       <div role="status" className="sr-only">
-        {active ? (
+        {selection?.via === 'focus' ? null : active ? (
           <ActiveDescription target={state.catalog.targetsById[active.id]} position={activeIndex + 1} count={targets.length} />
         ) : 'No visible targets'}
       </div>
@@ -242,7 +278,7 @@ function Launcher() {
 
 function ActiveDescription({ target, position, count }: { target: TargetNode; position: number; count: number }) {
   const state = useAppStore((s) => s.state)
-  return `${position} of ${count}. ${targetLabel(target, getFolderPath(state, target.parentId).join(' / ') || 'Root')}`
+  return `${position} of ${count}. ${targetLabel(target, getFolderPathLabel(state, target.parentId))}`
 }
 
 export default function App() {

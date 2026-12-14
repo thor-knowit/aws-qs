@@ -1,4 +1,4 @@
-import { useId, type ButtonHTMLAttributes, type InputHTMLAttributes } from 'react'
+import { useId, type ComponentProps, type InputHTMLAttributes } from 'react'
 import { cn } from '@/shared/utils'
 
 const paths = {
@@ -49,6 +49,6 @@ export function TextField({ error, label, ...props }: InputHTMLAttributes<HTMLIn
   )
 }
 
-export function ActionButton({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
+export function ActionButton({ className, ...props }: ComponentProps<'button'>) {
   return <button type="button" className={cn('action', className)} {...props} />
 }

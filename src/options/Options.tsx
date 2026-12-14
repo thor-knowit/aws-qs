@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { APP_NAME } from '@/shared/constants'
 import { useAppStore } from '@/popup/store'
 import { ActionButton, Icon } from '@/shared/components'
 import type { NodeId } from '@/shared/types'
 import Sidebar from './Sidebar'
-import { FolderEditor, TargetEditor } from './CatalogEditor'
+import { FolderEditor, TargetEditor, type Notify } from './CatalogEditor'
 
 function ImportExportPanel({ initialBuffer = '' }: { initialBuffer?: string }) {
   const exportState = useAppStore((s) => s.exportState)
@@ -97,7 +97,7 @@ function StorageAlerts({ onRecover }: { onRecover: (raw: string) => void }) {
         </div>
       )}
       {persistError && (
-        <div className="danger-zone mb-4" role="alert">
+        <div className="alert-error" role="alert">
           <p>{persistError}</p>
           <button onClick={dismissPersistError} className="icon-button" aria-label="Dismiss"><Icon name="close" /></button>
         </div>
@@ -121,6 +121,23 @@ function Workspace() {
   const id = view.kind === 'edit' ? view.id : null
   const folder = id ? catalog.foldersById[id] : undefined
   const target = id ? catalog.targetsById[id] : undefined
+  const persistError = useAppStore((s) => s.persistError)
+  const [status, setStatus] = useState<string | null>(null)
+  const [focusRequest, setFocusRequest] = useState(0)
+  const main = useRef<HTMLElement>(null)
+  const notify: Notify = setStatus
+
+  // A failed write retracts any success message, so dismissing the error cannot bring it back.
+  const [seenError, setSeenError] = useState(persistError)
+  if (persistError !== seenError) {
+    setSeenError(persistError)
+    if (persistError) setStatus(null)
+  }
+
+  // After explicit navigation, move focus to the new panel so keyboard users land on what they opened.
+  useEffect(() => {
+    if (focusRequest) main.current?.querySelector<HTMLElement>('[data-focus-heading]')?.focus()
+  }, [focusRequest])
 
   useEffect(() => {
     function onHashChange() {
@@ -130,14 +147,21 @@ function Workspace() {
     return () => globalThis.removeEventListener('hashchange', onHashChange)
   }, [])
 
-  function navigate(next: View) {
+  function navigate(next: View, keepStatus = false) {
     setView(next)
+    setFocusRequest((n) => n + 1)
+    if (!keepStatus) setStatus(null)
     const hash = next.kind === 'edit' && next.id ? `#edit=${next.id}` : ''
     globalThis.history.replaceState(null, '', globalThis.location.pathname + globalThis.location.search + hash)
   }
 
   function select(id: NodeId | null) {
     navigate({ kind: 'edit', id })
+  }
+
+  /** Create and delete navigate as a side effect; keep their confirmation visible. */
+  function selectAfterChange(id: NodeId | null) {
+    navigate({ kind: 'edit', id }, true)
   }
 
   return (
@@ -157,16 +181,17 @@ function Workspace() {
       </header>
       <div className="workspace container-width">
         <Sidebar selectedId={id} onSelect={select} onNew={(kind) => navigate({ kind: kind === 'folder' ? 'new-folder' : 'new-target' })} />
-        <main>
+        <main ref={main}>
+          <p role="status" className={status ? 'status-line' : 'sr-only'}>{status}</p>
           <StorageAlerts onRecover={(buffer) => navigate({ kind: 'transfer', buffer })} />
-          {(folder || view.kind === 'new-folder') && <FolderEditor key={id} folder={folder} onSelect={select} />}
-          {(target || view.kind === 'new-target') && <TargetEditor key={id} target={target} onSelect={select} />}
+          {(folder || view.kind === 'new-folder') && <FolderEditor key={id} folder={folder} onSelect={selectAfterChange} notify={notify} />}
+          {(target || view.kind === 'new-target') && <TargetEditor key={id} target={target} onSelect={selectAfterChange} notify={notify} />}
           {view.kind === 'transfer' && <ImportExportPanel key={view.buffer} initialBuffer={view.buffer} />}
           {view.kind === 'defaults' && <SwitchRolePreferencesPanel />}
           {view.kind === 'edit' && !folder && !target && (
             <section className="panel grid justify-items-center text-center gap-3 px-5 py-16">
               <Icon name="catalog" size={32} className="muted" />
-              <h2>Manage your catalog</h2>
+              <h2 tabIndex={-1} data-focus-heading>Manage your catalog</h2>
               <p className="muted">Select a folder or target to edit it, or add a new switch role.</p>
               <ActionButton className="primary" onClick={() => navigate({ kind: 'new-target' })}>
                 <Icon name="plus" />New target

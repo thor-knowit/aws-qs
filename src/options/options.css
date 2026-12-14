@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import '../shared/theme.css';
 
+@layer components {
 .container-width { width: min(1112px, 94%); margin-inline: auto; }
 .masthead { background: var(--paper); border-bottom: 1px solid var(--line); }
 .masthead .container-width, .panel-heading, .panel-actions, .danger-zone {
@@ -78,8 +79,7 @@ h3 { font-weight: 630; font-size: 15px; }
   border-color: color-mix(in srgb, var(--marker) 50%, var(--line));
 }
 .action.primary { border-color: transparent; background: #ff9f43; color: #281502; padding-inline: 20px; }
-.action.primary:hover { background: #ffb668; }
-.saved { color: light-dark(#08724c, #74ddb0); font-size: 13px; }
+.action.primary:enabled:hover { background: #ffb668; }
 
 .sidebar {
   position: sticky;
@@ -143,10 +143,29 @@ textarea.field { min-height: 310px; font: 13px/1.6 var(--mono); }
 .danger-zone > div { flex: 1 1 220px; }
 .danger-zone h3 { color: var(--danger); }
 .danger-zone p { color: var(--muted); font-size: 13px; margin-top: 3px; }
+.alert-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 14px 18px;
+  border-radius: 12px;
+  background: var(--warning);
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line));
+  color: var(--danger);
+  font-size: 13px;
+}
+.alert-error p { flex: 1; min-width: 0; }
+.saved { color: light-dark(#08724c, #74ddb0); font-size: 13px; }
+.status-line { margin-bottom: 16px; color: light-dark(#08724c, #74ddb0); font-size: 13px; font-weight: 570; }
+[data-focus-heading]:focus { outline: none; }
+[data-focus-heading]:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; border-radius: 4px; }
 .action.destructive { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 42%, var(--line)); }
-.action.destructive:hover, dialog .action.destructive { color: white; background: #b32636; }
+.action.destructive:enabled:hover, dialog .action.destructive { color: white; background: #b32636; }
+dialog .action.destructive:enabled:hover { background: #8f1d2b; }
 dialog { margin: auto; width: min(420px, 92%); padding: 24px; }
 dialog::backdrop { background: #070d1d88; }
+}
 
 @media (max-width: 960px) {
   .workspace { gap: 16px; margin-block: 16px; }

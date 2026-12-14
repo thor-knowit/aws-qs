@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { getNodeChildren, searchCatalog } from '@/domain/catalog'
+import { useEffect, useRef, useState } from 'react'
+import { getFolderPathLabel, getNodeChildren, searchCatalog } from '@/domain/catalog'
 import { useAppStore } from '@/popup/store'
 import { ActionButton, FolderIcon, Icon } from '@/shared/components'
 import type { NodeId, NodeType } from '@/shared/types'
@@ -10,6 +10,7 @@ interface Selection {
   onSelect: (id: NodeId) => void
 }
 
+/** In filtered results, `path` is the parent folder path (the item's own name is shown above it). */
 function TreeItem({ id, selectedId, onSelect, path }: Selection & { id: NodeId; path?: string }) {
   const { catalog } = useAppStore((s) => s.state)
   const [expanded, setExpanded] = useState(true)
@@ -18,15 +19,16 @@ function TreeItem({ id, selectedId, onSelect, path }: Selection & { id: NodeId; 
   if (!folder && !target) return null
   const selected = id === selectedId
   const children = catalog.childrenByFolderId[id] ?? []
+  const open = expanded && children.length > 0
 
   return (
     <li>
       <div className={cn('tree-row', selected && 'selected')}>
         {folder && !path && (
-          <button className="icon-button" aria-expanded={expanded}
-            aria-label={`${expanded ? 'Collapse' : 'Expand'} ${folder.name}`}
+          <button className="icon-button" aria-expanded={children.length ? open : undefined}
+            aria-label={children.length ? `${open ? 'Collapse' : 'Expand'} ${folder.name}` : `${folder.name} is empty`}
             disabled={!children.length} onClick={() => setExpanded(!expanded)}>
-            <Icon name="right" className={expanded ? 'rotate-90' : ''} />
+            <Icon name="right" className={open ? 'rotate-90' : ''} />
           </button>
         )}
         <button className="tree-label" onClick={() => onSelect(id)} aria-current={selected || undefined}>
@@ -34,12 +36,16 @@ function TreeItem({ id, selectedId, onSelect, path }: Selection & { id: NodeId; 
           <span className="min-w-0">
             <span className="block font-semibold">{folder?.name ?? target.displayName}</span>
             {target && <span className="tree-role">{target.roleName}</span>}
-            {path && <span className="block muted text-xs">{path}</span>}
+            {path && (
+              <span className="block muted text-xs">
+                {target ? `${target.accountAlias ?? target.accountId} · ${path}` : path}
+              </span>
+            )}
           </span>
-          {folder && !path && <span className="ml-auto muted text-xs">{children.length}</span>}
+          {folder && !path && <span className="ml-auto muted text-xs">{children.length}<span className="sr-only"> items</span></span>}
         </button>
       </div>
-      {folder && !path && expanded && children.length > 0 && (
+      {folder && !path && open && (
         <ul>
           {children.map((child) => <TreeItem key={child} id={child} selectedId={selectedId} onSelect={onSelect} />)}
         </ul>
@@ -54,6 +60,12 @@ export default function Sidebar({ onNew, ...selection }: Selection & { onNew: (k
   const root = getNodeChildren(state, null)
   const count = Object.keys(state.catalog.targetsById).length
   const results = query.trim() ? searchCatalog(state, query) : null
+  const tree = useRef<HTMLUListElement>(null)
+
+  // Keep the selected item in view, e.g. when it was opened from the popup's edit button.
+  useEffect(() => {
+    tree.current?.querySelector('[aria-current]')?.scrollIntoView?.({ block: 'nearest' })
+  }, [selection.selectedId])
 
   return (
     <aside className="sidebar panel">
@@ -72,8 +84,11 @@ export default function Sidebar({ onNew, ...selection }: Selection & { onNew: (k
           <ActionButton className="flex-1" onClick={() => onNew('target')}><Icon name="plus" />Target</ActionButton>
         </div>
       </div>
-      <ul className="tree">
-        {results ? results.map(({ id, path }) => <TreeItem key={id} id={id} path={path} {...selection} />)
+      <ul className="tree" ref={tree}>
+        {results ? results.map(({ id }) => {
+          const node = state.catalog.foldersById[id] ?? state.catalog.targetsById[id]
+          return <TreeItem key={id} id={id} path={getFolderPathLabel(state, node.parentId)} {...selection} />
+        })
           : root.map((id) => <TreeItem key={id} id={id} {...selection} />)}
         {!root.length || results?.length === 0 ? <li className="muted p-2">{results ? 'No matches' : 'No items yet.'}</li> : null}
       </ul>
