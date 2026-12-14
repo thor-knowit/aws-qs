@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { isLaunchMessage } from '@/background/launch'
 import { appActions, appRegistry, appStateAtom, persistErrorAtom, resetAppStore } from '@/popup/store'
 import { defaultAppState } from '@/domain/schema'
 import { STORAGE_KEY } from '@/shared/constants'
@@ -156,5 +157,16 @@ describe('app store persistence', () => {
     await oldLoad
 
     expect(appRegistry.get(appStateAtom).ui.searchQuery).toBe('fresh')
+  })
+
+  it('sends the background worker a launch message it accepts, naming the target for the overlay', async () => {
+    const sendMessage = vi.fn().mockResolvedValue({ ok: true })
+    vi.stubGlobal('chrome', { runtime: { sendMessage }, storage: { local: { set: async () => {} } } })
+
+    await appActions.activateTarget('target-acme-admin')
+
+    const [message] = sendMessage.mock.calls[0]
+    expect(isLaunchMessage(message)).toBe(true)
+    expect(message.automation.target).toEqual({ name: 'Admin', roleName: 'AdministratorAccess', account: 'acme-prod · 123456789012' })
   })
 })

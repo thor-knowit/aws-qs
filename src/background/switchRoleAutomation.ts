@@ -1,3 +1,9 @@
+/** After clicking Switch Role, how long the page may stay before the overlay hands it back. */
+export const SWITCH_NAVIGATION_GRACE_MS = 10_000
+
+/** 'needs-you' when no session or Switch Role button could be picked unambiguously in time. */
+export type SwitchRoleOutcome = 'switched' | 'needs-you'
+
 export interface SwitchRoleAutomation {
   sourceAccount?: string
   sourceRoleName?: string
@@ -7,7 +13,7 @@ export interface SwitchRoleAutomation {
  * Injected into the AWS switch-role page via chrome.scripting.executeScript, which serializes it by
  * source: it must stay self-contained (no imports or outer references at runtime).
  */
-export async function runSwitchRoleAutomation(automation: SwitchRoleAutomation) {
+export async function runSwitchRoleAutomation(automation: SwitchRoleAutomation): Promise<SwitchRoleOutcome> {
   const sourceAccount = automation.sourceAccount?.trim().toLowerCase()
   const sourceRoleName = automation.sourceRoleName?.trim().toLowerCase()
   const wantsSource = Boolean(sourceAccount || sourceRoleName)
@@ -164,7 +170,7 @@ export async function runSwitchRoleAutomation(automation: SwitchRoleAutomation) 
     return true
   }
 
-  await new Promise<void>((resolve) => {
+  const clicked = await new Promise<boolean>((resolve) => {
     const startedAt = Date.now()
     const intervalId = setInterval(() => {
       const sourceReady = selectDefaultSource()
@@ -172,8 +178,18 @@ export async function runSwitchRoleAutomation(automation: SwitchRoleAutomation) 
 
       if (clicked || Date.now() - startedAt > 8_000) {
         clearInterval(intervalId)
-        resolve()
+        resolve(clicked)
       }
     }, 250)
   })
+
+  // Hand the page back: the "switching" overlay (OVERLAY_ID in switchingOverlay.ts) becomes a hint.
+  const handBack = () => document.getElementById('aws-quick-switch-overlay')?.setAttribute('data-state', 'attention')
+  if (!clicked) {
+    handBack()
+    return 'needs-you'
+  }
+  // A successful click navigates away and ends this page; if it is still here, AWS refused the switch.
+  setTimeout(handBack, 10_000) // SWITCH_NAVIGATION_GRACE_MS
+  return 'switched'
 }
