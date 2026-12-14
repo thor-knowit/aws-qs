@@ -1,7 +1,15 @@
+import { Effect } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defaultAppState } from '@/domain/schema'
 import { STORAGE_KEY } from '@/shared/constants'
-import { discardBackup, loadAppState, saveAppState, StorageError } from '@/storage/chromeStorage'
+import type { AppStorageState } from '@/shared/types'
+import { AppStateRepository, StorageError } from '@/storage/chromeStorage'
+
+const run = <A, E>(use: (repo: AppStateRepository['Service']) => Effect.Effect<A, E>) =>
+  Effect.runPromise(Effect.flatMap(AppStateRepository, use).pipe(Effect.provide(AppStateRepository.live)))
+const loadAppState = () => run((repo) => repo.load)
+const saveAppState = (state: AppStorageState) => run((repo) => repo.save(state))
+const discardBackup = (key: string) => run((repo) => repo.discardBackup(key))
 
 function fakeStorageArea(initial: Record<string, unknown>) {
   const data: Record<string, unknown> = { ...initial }
@@ -19,7 +27,7 @@ function fakeStorageArea(initial: Record<string, unknown>) {
   }
 }
 
-describe('loadAppState', () => {
+describe('AppStateRepository', () => {
   let area: ReturnType<typeof fakeStorageArea>
 
   function install(initial: Record<string, unknown>) {

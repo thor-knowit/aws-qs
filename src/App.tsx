@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FocusEventHandler, type MouseEvent } from 'react'
 import { getFolderPathLabel, getNodeChildren, isFolderId, searchCatalog } from '@/domain/catalog'
-import { useAppStore } from '@/popup/store'
+import { useAtomValue } from '@effect/atom-react'
+import { appActions, appStateAtom, backupAtom, hydratedAtom, persistErrorAtom } from '@/popup/store'
+import { AppRegistryProvider } from '@/popup/AppRegistryProvider'
 import { FolderIcon, Icon } from '@/shared/components'
 import { openEditorForNode, openOptionsPage } from '@/shared/navigation'
 import type { AppStorageState, FolderId, NodeId, TargetNode } from '@/shared/types'
@@ -65,9 +67,8 @@ function TargetRow({ target, inTree, onFocus, onBlur }: {
   onFocus: FocusEventHandler
   onBlur: FocusEventHandler
 }) {
-  const state = useAppStore((s) => s.state)
-  const activateTarget = useAppStore((s) => s.activateTarget)
-  const toggleFavorite = useAppStore((s) => s.toggleFavorite)
+  const state = useAtomValue(appStateAtom)
+  const { activateTarget, toggleFavorite } = appActions
   const pinned = state.usage.favoriteTargetIds.includes(target.id)
   const folder = target.parentId && state.catalog.foldersById[target.parentId]
   const path = getFolderPathLabel(state, target.parentId)
@@ -108,8 +109,8 @@ function TargetRow({ target, inTree, onFocus, onBlur }: {
 }
 
 function FolderRow({ id, searching }: { id: FolderId; searching: boolean }) {
-  const state = useAppStore((s) => s.state)
-  const toggleFolderExpanded = useAppStore((s) => s.toggleFolderExpanded)
+  const state = useAtomValue(appStateAtom)
+  const { toggleFolderExpanded } = appActions
   const folder = state.catalog.foldersById[id]
   const count = getNodeChildren(state, id).length
   const expanded = count > 0 && state.ui.expandedFolderIds.includes(id)
@@ -143,11 +144,10 @@ function FolderRow({ id, searching }: { id: FolderId; searching: boolean }) {
 }
 
 function Launcher() {
-  const state = useAppStore((s) => s.state)
-  const setSearchQuery = useAppStore((s) => s.setSearchQuery)
-  const activateTarget = useAppStore((s) => s.activateTarget)
-  const backup = useAppStore((s) => s.backup)
-  const persistError = useAppStore((s) => s.persistError)
+  const state = useAtomValue(appStateAtom)
+  const { setSearchQuery, activateTarget } = appActions
+  const backup = useAtomValue(backupAtom)
+  const persistError = useAtomValue(persistErrorAtom)
   // A delayed storage echo must not replace a newer keystroke in the open popup.
   const [query, setQuery] = useState(state.ui.searchQuery)
   const searching = !!query.trim()
@@ -288,13 +288,16 @@ function Launcher() {
 }
 
 function ActiveDescription({ target, position, count }: { target: TargetNode; position: number; count: number }) {
-  const state = useAppStore((s) => s.state)
+  const state = useAtomValue(appStateAtom)
   return `${position} of ${count}. ${targetLabel(target, getFolderPathLabel(state, target.parentId))}`
 }
 
-export default function App() {
-  const initialize = useAppStore((s) => s.initialize)
-  const hydrated = useAppStore((s) => s.hydrated)
-  useEffect(() => { void initialize() }, [initialize])
+function Popup() {
+  const hydrated = useAtomValue(hydratedAtom)
+  useEffect(() => { void appActions.initialize() }, [])
   return hydrated ? <Launcher /> : <div className="launcher items-center justify-center">Loading…</div>
+}
+
+export default function App() {
+  return <AppRegistryProvider><Popup /></AppRegistryProvider>
 }

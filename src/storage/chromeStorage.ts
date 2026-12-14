@@ -1,4 +1,4 @@
-import { Context, Data, DateTime, Effect, Layer, ManagedRuntime, Schema } from 'effect'
+import { Context, Data, DateTime, Effect, Layer, Schema } from 'effect'
 import { appStorageSchema, defaultAppState } from '@/domain/schema'
 import { STORAGE_KEY } from '@/shared/constants'
 import type { AppStorageState } from '@/shared/types'
@@ -94,12 +94,3 @@ export class AppStateRepository extends Context.Service<AppStateRepository, {
 
   static readonly live = AppStateRepository.layer.pipe(Layer.provide(StorageArea.chromeLocal))
 }
-
-// Promise entry points for the zustand store, until app state itself moves onto Effect.
-const runtime = ManagedRuntime.make(AppStateRepository.live)
-
-export const loadAppState = (): Promise<LoadedAppState> => runtime.runPromise(Effect.flatMap(AppStateRepository, (repo) => repo.load))
-export const saveAppState = (state: AppStorageState): Promise<void> =>
-  runtime.runPromise(Effect.flatMap(AppStateRepository, (repo) => repo.save(state)))
-export const discardBackup = (key: string): Promise<void> =>
-  runtime.runPromise(Effect.flatMap(AppStateRepository, (repo) => repo.discardBackup(key)))
