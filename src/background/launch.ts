@@ -84,6 +84,7 @@ export const launchTarget = (message: LaunchTargetMessage) => Effect.gen(functio
   const tab = yield* chromeCall(() => chrome.tabs.create({ url: message.url, active: true, index }))
 
   if (tab.id != null && message.automation) {
-    yield* Effect.forkDetach(automateSwitchRole(tab.id, message.automation))
+    // Start now, so the tab listener is attached before the popup gets its reply.
+    yield* Effect.forkDetach(automateSwitchRole(tab.id, message.automation), { startImmediately: true })
   }
 })

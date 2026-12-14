@@ -17,6 +17,28 @@ describe('app state schema', () => {
     expect(parseAppState({ ...legacy, preferences: { switchRole: {} } }).preferences.switchRole.autoSubmit).toBe(true)
   })
 
+  it('treats undefined like a missing key but keeps explicit values', () => {
+    const parsed = parseAppState({ ...defaultAppState, schemaVersion: undefined, preferences: { switchRole: { autoSubmit: undefined } } })
+    expect(parsed.schemaVersion).toBe(STORAGE_VERSION)
+    expect(parsed.preferences.switchRole.autoSubmit).toBe(true)
+    expect(parseAppState({ ...defaultAppState, preferences: undefined }).preferences.switchRole.autoSubmit).toBe(true)
+    expect(parseAppState({ ...defaultAppState, preferences: { switchRole: { autoSubmit: false } } }).preferences.switchRole.autoSubmit).toBe(false)
+  })
+
+  it('rejects a folder nested inside itself, naming the folder', () => {
+    const { catalog } = defaultAppState
+    const cyclic = {
+      ...defaultAppState,
+      catalog: { ...catalog, foldersById: { ...catalog.foldersById, 'folder-acme': { ...catalog.foldersById['folder-acme'], parentId: 'folder-acme-prod' } } },
+    }
+    expect(() => parseAppState(cyclic)).toThrow(/Folder "folder-acme(-prod)?" is nested inside itself/)
+  })
+
+  it('reports every problem in rejected state', () => {
+    const broken = { ...defaultAppState, ui: { ...defaultAppState.ui, searchQuery: 1, selectedTargetId: 2 } }
+    expect(() => parseAppState(broken)).toThrow(/searchQuery[\s\S]*selectedTargetId/)
+  })
+
   it('drops unknown keys', () => {
     const parsed = parseAppState({ ...defaultAppState, extra: 1, ui: { ...defaultAppState.ui, stale: true } })
     expect(parsed).not.toHaveProperty('extra')
