@@ -135,6 +135,7 @@ describe('Options editors', () => {
     render(<Options />)
     fireEvent.change(await screen.findByLabelText('Account alias (optional)'), { target: { value: '' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await screen.findByText('Changes saved.')
     fireEvent.change(screen.getByRole('searchbox', { name: 'Filter catalog' }), { target: { value: 'AdministratorAccess' } })
     expect(screen.getByText('123456789012 · Acme Corp / Production')).toBeInTheDocument()
   })

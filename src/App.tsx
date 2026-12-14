@@ -114,18 +114,29 @@ function FolderRow({ id, searching }: { id: FolderId; searching: boolean }) {
   const count = getNodeChildren(state, id).length
   const expanded = count > 0 && state.ui.expandedFolderIds.includes(id)
 
+  const content = (
+    <>
+      {!searching && <Icon name="right" className={cn(expanded && 'rotate-90', count === 0 && 'invisible')} size={14} />}
+      <FolderIcon color={folder.color} />
+      {searching ? `Edit ${getFolderPathLabel(state, id)}` : folder.name}
+      <span className="ml-auto muted text-xs">{count}<span className="sr-only"> items</span></span>
+    </>
+  )
+
   return (
     <>
-      <button
-        className="row-main flex items-center gap-1.5"
-        onClick={() => searching ? void openEditorForNode(id) : toggleFolderExpanded(id)}
-        aria-expanded={searching || count === 0 ? undefined : expanded}
-      >
-        {!searching && <Icon name="right" className={cn(expanded && 'rotate-90', count === 0 && 'invisible')} size={14} />}
-        <FolderIcon color={folder.color} />
-        {searching ? `Edit ${getFolderPathLabel(state, id)}` : folder.name}
-        <span className="ml-auto muted text-xs">{count}<span className="sr-only"> items</span></span>
-      </button>
+      {!searching && count === 0 ? (
+        // Nothing to expand: a plain label, so it neither takes focus nor writes a no-op toggle.
+        <span className="row-main flex items-center gap-1.5">{content}</span>
+      ) : (
+        <button
+          className="row-main flex items-center gap-1.5"
+          onClick={() => searching ? void openEditorForNode(id) : toggleFolderExpanded(id)}
+          aria-expanded={searching ? undefined : expanded}
+        >
+          {content}
+        </button>
+      )}
       {!searching && <EditButton id={id} name={folder.name} />}
     </>
   )
@@ -213,7 +224,7 @@ function Launcher() {
       <div className="results" ref={list} onKeyDown={(event) => {
         // Arrow keys move between rows when focus is on a row rather than in the search field.
         if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-        const rows = Array.from(list.current?.querySelectorAll<HTMLElement>('.row-main') ?? [])
+        const rows = Array.from(list.current?.querySelectorAll<HTMLElement>('button.row-main') ?? [])
         const index = rows.indexOf(document.activeElement as HTMLElement)
         if (index === -1) return
         event.preventDefault()

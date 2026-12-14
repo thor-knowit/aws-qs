@@ -124,8 +124,8 @@ describe('App (popup)', () => {
     render(<App />)
     await screen.findByRole('textbox', { name: 'Search catalog' })
     act(() => { useAppStore.getState().createFolder({ name: 'Empty', parentId: null }) })
-    const empty = screen.getByRole('button', { name: /^Empty/ })
-    expect(empty).not.toHaveAttribute('aria-expanded')
+    expect(screen.queryByRole('button', { name: /^Empty/ })).not.toBeInTheDocument()
+    expect(screen.getByText('Empty')).toBeVisible()
   })
 
   it('moves between rows with the arrow keys once focus has left the search field', async () => {

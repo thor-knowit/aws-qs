@@ -78,7 +78,7 @@ html, body, #root { width: 380px; }
 .account { font-size: 12px; color: var(--muted); gap: 6px; margin-top: 1px; min-width: 0; overflow: hidden; }
 .account > span { flex: 0 1 auto; min-width: 0; }
 .account > .account-id { flex: none; }
-.account > .path { flex: 1 1 auto; min-width: 0; }
+.account > .path { flex: 1 1 0; min-width: 0; } /* the path takes only leftover space, so short aliases stay whole */
 .account-id { font: 11.5px/1.5 var(--mono); }
 .account > span + span::before { content: '·'; margin-right: 6px; }
 .path { gap: 4px; line-height: 1.3; }
