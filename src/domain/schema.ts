@@ -105,7 +105,8 @@ export const switchRolePreferencesDraftSchema = Schema.Struct({
 })
 
 // Decoders throw a SchemaError (an Error) on invalid input; the parsed types must match the app's own types.
-export const decodeAppState: (value: unknown) => AppStorageState = Schema.decodeUnknownSync(appStorageSchema)
+// All issues, not just the first, so a rejected import explains everything wrong with it.
+export const decodeAppState: (value: unknown) => AppStorageState = Schema.decodeUnknownSync(appStorageSchema, { errors: 'all' })
 export const decodeFolderDraft: (value: unknown) => FolderDraft = Schema.decodeUnknownSync(folderDraftSchema)
 export const decodeTargetDraft: (value: unknown) => TargetDraft = Schema.decodeUnknownSync(targetDraftSchema)
 export const decodeSwitchRolePreferencesDraft: (value: unknown) => SwitchRolePreferencesDraft =
