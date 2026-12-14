@@ -50,7 +50,7 @@ html, body, #root { width: 380px; }
 .launcher h2::after { content: ''; flex: 1; height: 1px; margin-left: 4px; background: var(--line); }
 .launcher h2 span { font-weight: 400; }
 .result { border-radius: 7px; padding-right: 3px; }
-.result:not(.selected):hover { background: var(--hover); }
+.result:not(.selected, :has(> span.row-main)):hover { background: var(--hover); } /* static empty folders don't look clickable */
 .row-main {
   min-width: 0;
   flex: 1;

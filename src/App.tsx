@@ -118,7 +118,7 @@ function FolderRow({ id, searching }: { id: FolderId; searching: boolean }) {
     <>
       {!searching && <Icon name="right" className={cn(expanded && 'rotate-90', count === 0 && 'invisible')} size={14} />}
       <FolderIcon color={folder.color} />
-      {searching ? `Edit ${getFolderPathLabel(state, id)}` : folder.name}
+      <span className="min-w-0 truncate">{searching ? `Edit ${getFolderPathLabel(state, id)}` : folder.name}</span>
       <span className="ml-auto muted text-xs">{count}<span className="sr-only"> items</span></span>
     </>
   )

@@ -54,6 +54,18 @@ describe('Options editors', () => {
     expect(screen.getByRole('heading', { name: 'Manage your catalog' })).toHaveFocus()
   })
 
+  it('focuses the new view heading after masthead and sidebar navigation', async () => {
+    globalThis.history.replaceState(null, '', '/#edit=folder-acme-prod')
+    render(<Options />)
+    await screen.findByPlaceholderText('Folder name')
+
+    fireEvent.click(screen.getByRole('button', { name: /Switch defaults/ }))
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Switch defaults' })).toHaveFocus())
+
+    fireEvent.click(screen.getByRole('button', { name: /Admin/ }))
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Edit target' })).toHaveFocus())
+  })
+
   it('confirms a created target and focuses its editor', async () => {
     render(<Options />)
     fireEvent.click(await screen.findByRole('button', { name: 'Target' }))
