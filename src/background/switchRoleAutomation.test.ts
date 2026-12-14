@@ -1,6 +1,7 @@
+// @vitest-environment-options {"url": "https://signin.aws.amazon.com/switchrole?roleName=Admin&account=123456789012"}
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OVERLAY_ID, showSwitchingOverlay } from '@/background/switchingOverlay'
-import { runSwitchRoleAutomation } from '@/background/switchRoleAutomation'
+import { runSwitchRoleAutomation, SWITCH_NAVIGATION_GRACE_MS } from '@/background/switchRoleAutomation'
 
 function sessionRow(id: string, account: string, identity: string) {
   return `<div class="session"><input type="radio" name="source" id="${id}" /><label for="${id}">${account}</label><span>${identity}</span></div>`
@@ -103,5 +104,16 @@ describe('runSwitchRoleAutomation', () => {
 
     expect((document.getElementById('b') as HTMLInputElement).checked).toBe(true)
     expect(onSubmit).toHaveBeenCalledTimes(1)
+  })
+
+  it('hands the page back if AWS keeps the page after Switch Role was clicked', async () => {
+    renderPage(sessionRow('a', '2222-2222-2222', 'Admin'))
+    showSwitchingOverlay({ name: 'Admin', roleName: 'AdministratorAccess', account: 'acme-prod' })
+
+    expect(await run({ sourceAccount: '222222222222' })).toBe('switched')
+    expect(document.getElementById(OVERLAY_ID)).toHaveAttribute('data-state', 'switching')
+
+    await vi.advanceTimersByTimeAsync(SWITCH_NAVIGATION_GRACE_MS)
+    expect(document.getElementById(OVERLAY_ID)).toHaveAttribute('data-state', 'attention')
   })
 })

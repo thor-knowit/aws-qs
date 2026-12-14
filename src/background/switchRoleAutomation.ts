@@ -1,3 +1,6 @@
+/** After clicking Switch Role, how long the page may stay before the overlay hands it back. */
+export const SWITCH_NAVIGATION_GRACE_MS = 10_000
+
 /** 'needs-you' when no session or Switch Role button could be picked unambiguously in time. */
 export type SwitchRoleOutcome = 'switched' | 'needs-you'
 
@@ -181,6 +184,12 @@ export async function runSwitchRoleAutomation(automation: SwitchRoleAutomation):
   })
 
   // Hand the page back: the "switching" overlay (OVERLAY_ID in switchingOverlay.ts) becomes a hint.
-  if (!clicked) document.getElementById('aws-quick-switch-overlay')?.setAttribute('data-state', 'attention')
-  return clicked ? 'switched' : 'needs-you'
+  const handBack = () => document.getElementById('aws-quick-switch-overlay')?.setAttribute('data-state', 'attention')
+  if (!clicked) {
+    handBack()
+    return 'needs-you'
+  }
+  // A successful click navigates away and ends this page; if it is still here, AWS refused the switch.
+  setTimeout(handBack, 10_000) // SWITCH_NAVIGATION_GRACE_MS
+  return 'switched'
 }

@@ -8,16 +8,23 @@ export interface SwitchingTarget {
 /** Element id of the overlay host; runSwitchRoleAutomation looks it up by this literal too. */
 export const OVERLAY_ID = 'aws-quick-switch-overlay'
 
+/** After this long without the page navigating away, the card hands the page back on its own. */
+export const OVERLAY_WATCHDOG_MS = 30_000
+
 /**
  * Covers the AWS switch-role page with a "switching" card while the automation runs. Injected via
  * chrome.scripting.executeScript, possibly before the page has a body, so it must stay self-contained
  * (no imports or outer references at runtime) and is safe to run more than once.
  *
  * Setting data-state="attention" on the host turns the card into a corner hint and hands the page back,
- * for when the automation cannot finish on its own.
+ * for when the automation cannot finish on its own. The card never depends on the extension to get
+ * out of the way: it can always be dismissed, and a watchdog turns it into the hint if the page is
+ * still here after OVERLAY_WATCHDOG_MS.
  */
 export function showSwitchingOverlay(target: SwitchingTarget) {
   const id = 'aws-quick-switch-overlay'
+  // The tab may have been redirected between the check in the worker and this injection.
+  if (location.hostname !== 'signin.aws.amazon.com' || !location.pathname.startsWith('/switchrole')) return
   if (document.getElementById(id)) return
 
   const host = document.createElement('div')
@@ -50,6 +57,8 @@ export function showSwitchingOverlay(target: SwitchingTarget) {
       transition: background .2s;
     }
     .card {
+      box-sizing: border-box;
+      position: relative;
       display: grid;
       gap: 14px;
       width: min(340px, calc(100vw - 40px));
@@ -88,7 +97,6 @@ export function showSwitchingOverlay(target: SwitchingTarget) {
     .brand { color: var(--muted); font-size: 11.5px; padding-top: 10px; border-top: 1px solid var(--line); }
     .hint { display: none; color: var(--muted); font-size: 13px; }
     .close {
-      display: none;
       position: absolute;
       top: 8px;
       right: 8px;
@@ -104,10 +112,9 @@ export function showSwitchingOverlay(target: SwitchingTarget) {
     .close:hover { background: var(--hover); color: var(--ink); }
     :host([data-state="attention"]) { inset: auto 16px auto auto; top: 16px; }
     :host([data-state="attention"]) .backdrop { position: static; background: none; }
-    :host([data-state="attention"]) .card { position: relative; gap: 10px; padding: 16px 40px 14px 18px; box-shadow: 0 8px 24px rgb(0 0 0 / .2); }
+    :host([data-state="attention"]) .card { gap: 10px; padding: 16px 40px 14px 18px; box-shadow: 0 8px 24px rgb(0 0 0 / .2); }
     :host([data-state="attention"]) .spinner { display: none; }
-    :host([data-state="attention"]) .hint,
-    :host([data-state="attention"]) .close { display: block; }
+    :host([data-state="attention"]) .hint { display: block; }
   `
 
   const backdrop = document.createElement('div')
@@ -138,7 +145,7 @@ export function showSwitchingOverlay(target: SwitchingTarget) {
   const hint = document.createElement('p')
   hint.className = 'hint'
   hint.style.margin = '0'
-  hint.textContent = 'Pick the session to switch from, then choose Switch Role.'
+  hint.textContent = 'Finish on this page: pick the session to switch from if asked, then choose Switch Role.'
 
   const brand = document.createElement('span')
   brand.className = 'brand'
@@ -161,4 +168,8 @@ export function showSwitchingOverlay(target: SwitchingTarget) {
 
   // On the root element: it exists before the body is parsed, and survives the page replacing its body.
   document.documentElement.append(host)
+
+  setTimeout(() => {
+    if (host.getAttribute('data-state') === 'switching') host.setAttribute('data-state', 'attention')
+  }, 30_000) // OVERLAY_WATCHDOG_MS
 }

@@ -18,9 +18,12 @@ export const isLaunchMessage = Schema.is(LaunchTargetMessage)
 
 /** How long to wait for the switch-role page before giving up on automation. */
 export const AUTOMATION_TIMEOUT = '15 seconds'
-/** How long to wait for the console after Switch Role was clicked, and for the user to finish by hand. */
-export const LANDING_TIMEOUT = '30 seconds'
-export const ATTENTION_TIMEOUT = '5 minutes'
+/**
+ * How long the badge waits for the console after the automation, whether it clicked Switch Role or left
+ * it to the user. Chrome stops an idle extension worker after 30 seconds, taking any pending wait with
+ * it, so this stays under that. The page itself keeps its own hint for as long as the user needs.
+ */
+export const OUTCOME_TIMEOUT = '20 seconds'
 /** How long the toolbar badge shows the outcome before clearing. */
 export const OUTCOME_BADGE_DURATION = '3 seconds'
 
@@ -76,8 +79,10 @@ export const waitForSwitchRolePage = (tabId: number, onLoading: () => void = () 
 
   function onUpdated(updatedTabId: number, changeInfo: { status?: string; url?: string }, tab: chrome.tabs.Tab) {
     if (updatedTabId !== tabId) return
-    const url = changeInfo.url ?? tab.url
-    if (url && !isSwitchRoleUrl(url)) settle(false)
+    // Chrome withholds URLs outside our host permissions, so once the switch-role page has been seen,
+    // a missing URL means the tab went somewhere else.
+    const url = tab.url
+    if (url ? !isSwitchRoleUrl(url) : loading) settle(false)
     else if (changeInfo.status === 'complete' && isSwitchRoleUrl(url)) settle(true)
     else if (changeInfo.status === 'loading' && isSwitchRoleUrl(url)) markLoading()
   }
@@ -94,7 +99,11 @@ export const waitForSwitchRolePage = (tabId: number, onLoading: () => void = () 
   return Effect.sync(() => chrome.tabs.onUpdated.removeListener(onUpdated))
 })
 
-/** Succeeds with true once the tab leaves signin.aws.amazon.com (the console is loading), false if it closes. */
+/**
+ * Succeeds with true once the tab leaves signin.aws.amazon.com (the console is loading), false if it
+ * closes. The console is outside our host permissions, so Chrome reports its URL as missing: any URL we
+ * cannot see, or one off the sign-in host, counts as having left.
+ */
 export const waitForConsole = (tabId: number) => Effect.callback<boolean>((resume) => {
   let settled = false
   const settle = (landed: boolean) => {
@@ -103,8 +112,8 @@ export const waitForConsole = (tabId: number) => Effect.callback<boolean>((resum
     cleanup()
     resume(Effect.succeed(landed))
   }
-  const onUpdated = (updatedTabId: number, changeInfo: { url?: string }) => {
-    if (updatedTabId === tabId && changeInfo.url && !isSignInUrl(changeInfo.url)) settle(true)
+  const onUpdated = (updatedTabId: number, _changeInfo: unknown, tab: chrome.tabs.Tab) => {
+    if (updatedTabId === tabId && !isSignInUrl(tab.url)) settle(true)
   }
   const onRemoved = (removedTabId: number) => { if (removedTabId === tabId) settle(false) }
   const cleanup = () => {
@@ -115,7 +124,7 @@ export const waitForConsole = (tabId: number) => Effect.callback<boolean>((resum
   chrome.tabs.onUpdated.addListener(onUpdated)
   chrome.tabs.onRemoved.addListener(onRemoved)
   chrome.tabs.get(tabId).then(
-    (tab) => { if (tab.url && !isSignInUrl(tab.url)) settle(true) },
+    (tab) => { if (!isSignInUrl(tab.url)) settle(true) },
     () => settle(false),
   )
   return Effect.sync(cleanup)
@@ -177,7 +186,7 @@ export const automateSwitchRole = (tabId: number, automation: SwitchRoleAutomati
     if (outcome !== 'switched') yield* badge('attention')
 
     const landed = yield* waitForConsole(tabId).pipe(
-      Effect.timeoutOption(outcome === 'switched' ? LANDING_TIMEOUT : ATTENTION_TIMEOUT),
+      Effect.timeoutOption(OUTCOME_TIMEOUT),
       Effect.map(Option.getOrElse(() => false)),
     )
     if (landed) {

@@ -9,6 +9,13 @@ const CONSOLE_URL = 'https://us-east-1.console.aws.amazon.com/console/home'
 type UpdateListener = (tabId: number, change: { status?: string; url?: string }, tab: chrome.tabs.Tab) => void
 type RemoveListener = (tabId: number) => void
 
+const visible = <T extends { url?: string }>(value: T): T => {
+  if (!value.url || value.url.startsWith('https://signin.aws.amazon.com/') || value.url === 'about:blank') return value
+  const rest = { ...value }
+  delete rest.url
+  return rest
+}
+
 function fakeChrome(initial: Partial<chrome.tabs.Tab> = { id: 7, status: 'loading', url: SWITCH_URL }, outcome: SwitchRoleOutcome = 'switched') {
   const updateListeners = new Set<UpdateListener>()
   const removeListeners = new Set<RemoveListener>()
@@ -19,10 +26,13 @@ function fakeChrome(initial: Partial<chrome.tabs.Tab> = { id: 7, status: 'loadin
   const fake = {
     badge,
     listenerCount: () => updateListeners.size + removeListeners.size,
-    /** Fire a tabs.onUpdated event; changes to tab 7 also update what tabs.get returns. */
+    /**
+     * Fire a tabs.onUpdated event; changes to tab 7 also update what tabs.get returns. Like Chrome, it
+     * withholds URLs outside the extension's host permissions (only signin.aws.amazon.com).
+     */
     update(change: { status?: string; url?: string }, tabId = 7) {
       if (tabId === 7) Object.assign(tab, change)
-      for (const listener of [...updateListeners]) listener(tabId, change, { ...tab, ...change } as chrome.tabs.Tab)
+      for (const listener of [...updateListeners]) listener(tabId, visible(change), visible({ ...tab, ...change }) as chrome.tabs.Tab)
     },
     close() {
       for (const listener of [...removeListeners]) listener(7)
@@ -34,7 +44,7 @@ function fakeChrome(initial: Partial<chrome.tabs.Tab> = { id: 7, status: 'loadin
     tabs: {
       onUpdated: { addListener: (l: UpdateListener) => updateListeners.add(l), removeListener: (l: UpdateListener) => updateListeners.delete(l) },
       onRemoved: { addListener: (l: RemoveListener) => removeListeners.add(l), removeListener: (l: RemoveListener) => removeListeners.delete(l) },
-      get: vi.fn(async () => ({ ...tab })),
+      get: vi.fn(async () => visible({ ...tab })),
       query: vi.fn(async () => [{ index: 2 }]),
       create: vi.fn(async () => ({ id: 7 })),
     },
@@ -154,6 +164,8 @@ describe('background launch', () => {
 
   it('watches the tab before replying, so a redirect right after launch cancels automation', async () => {
     const chrome = fakeChrome()
+    // Even with the badge update still pending, the tab listener must already be attached.
+    chrome.action.setBadgeText.mockImplementationOnce(() => new Promise(() => {}))
     await Effect.runPromise(launchTarget(launch))
     // The popup has its reply; the tab is redirected before anything else runs.
     chrome.update({ url: 'https://signin.aws.amazon.com/signin' })
@@ -161,16 +173,18 @@ describe('background launch', () => {
     chrome.update({ url: SWITCH_URL, status: 'complete' })
     await settle()
     expect(chrome.injected(runSwitchRoleAutomation)).toHaveLength(0)
-    expect(chrome.badge).toEqual(['…', ''])
+    expect(chrome.badge).toEqual([''])
   })
 
   it('gives up when the tab navigates away from the switch-role page', async () => {
     const chrome = fakeChrome()
     const run = Effect.runPromise(automateSwitchRole(7, automation))
+    await settle()
     chrome.update({ status: 'complete' }, 8)
-    chrome.update({ url: 'https://example.com/' })
+    // Chrome withholds this URL from the extension.
+    chrome.update({ status: 'loading', url: 'https://example.com/' })
     await run
-    expect(chrome.scripting.executeScript).not.toHaveBeenCalled()
+    expect(chrome.injected(runSwitchRoleAutomation)).toHaveLength(0)
     expect(chrome.listenerCount()).toBe(0)
     expect(chrome.badge).toEqual(['…', ''])
   })
@@ -196,5 +210,25 @@ describe('background launch', () => {
     await expect(run).resolves.toBeUndefined()
     expect(log).toHaveBeenCalledWith(expect.anything(), 'AWS Quick Switch automation failed', expect.anything())
     expect(chrome.badge).toEqual(['…', '!', ''])
+  })
+
+  it('stops waiting on the user within the worker\'s lifetime', async () => {
+    vi.useFakeTimers()
+    const chrome = fakeChrome({ id: 7, status: 'complete', url: SWITCH_URL }, 'needs-you')
+    const run = Effect.runPromise(automateSwitchRole(7, automation))
+    await vi.advanceTimersByTimeAsync(20_000)
+    await run
+    expect(chrome.badge).toEqual(['…', '!', ''])
+    expect(chrome.listenerCount()).toBe(0)
+  })
+
+  it('covers the page before automating it even when its loading was never observed', async () => {
+    const chrome = fakeChrome({ id: 7, status: 'complete', url: SWITCH_URL })
+    const run = Effect.runPromise(automateSwitchRole(7, automation))
+    await settle()
+    chrome.close()
+    await run
+    const funcs = chrome.scripting.executeScript.mock.calls.map(([injection]) => injection.func)
+    expect(funcs).toEqual([showSwitchingOverlay, runSwitchRoleAutomation])
   })
 })
