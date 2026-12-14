@@ -1,5 +1,5 @@
 import { scheduleTask } from '@effect/atom-react'
-import { Context, Deferred, Effect, Layer, ManagedRuntime, Queue } from 'effect'
+import { Context, Effect, Layer, ManagedRuntime, Semaphore } from 'effect'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import { buildAwsSwitchUrl, getTarget } from '@/domain/catalog'
 import { defaultAppState, parseAppState } from '@/domain/schema'
@@ -26,23 +26,18 @@ export const persistErrorAtom = Atom.make<string | null>(null).pipe(Atom.keepAli
 /** The one registry both pages render from (see AppRegistryProvider) and actions write to. */
 export const appRegistry = AtomRegistry.make({ scheduleTask })
 
-/** Saves snapshots one at a time, in the order they were committed. */
+/**
+ * Saves snapshots one at a time, in the order they were committed. A write starts as soon as it is
+ * requested when nothing is ahead of it, so a popup that closes right after an action still saves.
+ */
 class AppStateWriter extends Context.Service<AppStateWriter, {
-  readonly write: (state: AppStorageState) => Effect.Effect<Deferred.Deferred<void, StorageError>>
+  readonly write: (state: AppStorageState) => Effect.Effect<void, StorageError>
 }>()('aws-qs/AppStateWriter') {
   static readonly layer = Layer.effect(AppStateWriter, Effect.gen(function* () {
     const repo = yield* AppStateRepository
-    const queue = yield* Queue.unbounded<readonly [AppStorageState, Deferred.Deferred<void, StorageError>]>()
-
-    yield* Queue.take(queue).pipe(
-      Effect.flatMap(([state, done]) => Effect.flatMap(Effect.exit(repo.save(state)), (exit) => Deferred.done(done, exit))),
-      Effect.forever,
-      Effect.forkScoped,
-    )
-
-    return AppStateWriter.of({
-      write: (state) => Effect.tap(Deferred.make<void, StorageError>(), (done) => Queue.offer(queue, [state, done])),
-    })
+    // Waiters are served first come, first served, which keeps writes in commit order.
+    const lock = yield* Semaphore.make(1)
+    return AppStateWriter.of({ write: (state) => lock.withPermits(1)(repo.save(state)) })
   }))
 }
 
@@ -51,7 +46,9 @@ const runtime = ManagedRuntime.make(Layer.provideMerge(AppStateWriter.layer, App
 let lastWrite: Promise<void> = Promise.resolve()
 // Snapshots this context wrote, so their storage.onChanged echoes are not re-applied over newer local state.
 const pendingEchoes: string[] = []
-let subscribedToStorage = false
+let storageSubscription: (() => void) | null = null
+// Bumped by resetAppStore, so writes from before a reset cannot report into the fresh store.
+let generation = 0
 
 const get = <A>(atom: Atom.Atom<A>) => appRegistry.get(atom)
 const set = <A>(atom: Atom.Writable<A>, value: A) => appRegistry.set(atom, value)
@@ -61,13 +58,13 @@ function persist(state: AppStorageState): Promise<void> {
   pendingEchoes.push(serialized)
   if (pendingEchoes.length > 50) pendingEchoes.shift()
 
-  // Enqueued synchronously, so the write order is the commit order.
-  const done = runtime.runSync(Effect.flatMap(AppStateWriter, (writer) => writer.write(state)))
-  const write = runtime.runPromise(Deferred.await(done))
+  const write = runtime.runPromise(Effect.flatMap(AppStateWriter, (writer) => writer.write(state)))
+  const writeGeneration = generation
   lastWrite = write
   write.then(
-    () => set(persistErrorAtom, null),
+    () => { if (writeGeneration === generation) set(persistErrorAtom, null) },
     (error: unknown) => {
+      if (writeGeneration !== generation) return
       const index = pendingEchoes.indexOf(serialized)
       if (index !== -1) pendingEchoes.splice(index, 1)
       set(persistErrorAtom, `Could not save changes: ${error instanceof Error ? error.message : String(error)}`)
@@ -89,10 +86,9 @@ const apply = <Args extends unknown[]>(mutate: (state: AppStorageState, ...args:
 
 function subscribeToStorageChanges() {
   const onChanged = globalThis.chrome?.storage?.onChanged
-  if (subscribedToStorage || !onChanged) return
-  subscribedToStorage = true
+  if (storageSubscription || !onChanged) return
 
-  onChanged.addListener((changes, areaName) => {
+  const listener = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
     if (areaName !== 'local' || !(STORAGE_KEY in changes)) return
     const value = changes[STORAGE_KEY].newValue
     if (value === undefined) return
@@ -108,7 +104,9 @@ function subscribeToStorageChanges() {
     } catch (error) {
       console.error('AWS Quick Switch: ignoring invalid state written by another page', error)
     }
-  })
+  }
+  onChanged.addListener(listener)
+  storageSubscription = () => onChanged.removeListener(listener)
 }
 
 async function launch(url: string, automation: { sourceAccount?: string; sourceRoleName?: string } | undefined) {
@@ -198,8 +196,13 @@ export const appActions = {
   },
 }
 
-/** Back to a freshly loaded page: default state, not hydrated, no backup or error. For tests. */
+/** Back to a freshly loaded page: default state, no pending writes, echoes or storage listener. For tests. */
 export function resetAppStore() {
+  generation += 1
+  lastWrite = Promise.resolve()
+  pendingEchoes.length = 0
+  storageSubscription?.()
+  storageSubscription = null
   set(appStateAtom, defaultAppState)
   set(hydratedAtom, false)
   set(backupAtom, null)
