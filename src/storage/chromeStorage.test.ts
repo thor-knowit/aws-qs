@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defaultAppState } from '@/domain/schema'
 import { STORAGE_KEY } from '@/shared/constants'
-import { discardBackup, loadAppState } from '@/storage/chromeStorage'
+import { discardBackup, loadAppState, saveAppState, StorageError } from '@/storage/chromeStorage'
 
 function fakeStorageArea(initial: Record<string, unknown>) {
   const data: Record<string, unknown> = { ...initial }
@@ -41,6 +41,7 @@ describe('loadAppState', () => {
 
     expect(state).toEqual(defaultAppState)
     expect(backup).not.toBeNull()
+    expect(backup!.key).toMatch(new RegExp(`^${STORAGE_KEY}\\.backup-\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$`))
     expect(area.data[backup!.key]).toEqual(broken)
     expect(JSON.parse(backup!.raw)).toEqual(broken)
   })
@@ -58,5 +59,14 @@ describe('loadAppState', () => {
   it('loads valid state without a backup', async () => {
     install({ [STORAGE_KEY]: defaultAppState })
     expect(await loadAppState()).toEqual({ state: defaultAppState, backup: null })
+  })
+
+  it('rejects a failed write with a StorageError carrying chrome\'s message', async () => {
+    install({})
+    area.set = () => Promise.reject(new Error('QUOTA_BYTES quota exceeded'))
+
+    const failure = await saveAppState(defaultAppState).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(StorageError)
+    expect(failure).toMatchObject({ operation: 'set', message: 'QUOTA_BYTES quota exceeded' })
   })
 })
